@@ -263,6 +263,14 @@ export function GlobalPanel({ state, onExpandRegion, onClaimRival }: GlobalPanel
                 <Check className="w-4 h-4" aria-hidden="true" />
                 <span>Market 100% Dominated</span>
               </>
+            ) : !canAffordStep ? (
+              <span>
+                {state.money < nextStep.cash && state.researchPoints < nextStep.rp
+                  ? 'Need Cash & RP'
+                  : state.money < nextStep.cash
+                  ? 'Need More Cash'
+                  : 'Need More RP'}
+              </span>
             ) : nextStep.isUnlock ? (
               <span>Open Market (25%)</span>
             ) : (
@@ -306,10 +314,15 @@ export function GlobalPanel({ state, onExpandRegion, onClaimRival }: GlobalPanel
         </div>
 
         <div className="lg:col-span-2 rounded-xl bg-[#111B2E] border border-slate-800 p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="font-display font-bold text-sm text-slate-100">
-              Market Competitors & Takeover Milestones
-            </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-display font-bold text-sm text-slate-100">
+                Market Competitors & Takeover Milestones
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Fixed net-worth takeover milestones (static corporate targets, not live AI competitors).
+              </p>
+            </div>
             <span className="font-mono tabular-nums text-xs text-slate-400">
               Your Net Worth: {formatMoney(netWorth)}
             </span>

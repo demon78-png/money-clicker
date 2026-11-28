@@ -51,7 +51,7 @@ export function EmployeesPanel({
             Employees & Management
           </h2>
           <p className="text-xs text-slate-400">
-            Hire corporate teams, fund executive training, and assign unit managers (+{managerBonusPct}% per business).
+            Hire corporate teams (upfront recruitment cost, no salary drain), fund executive training, and assign unit managers (+{managerBonusPct}% per business).
           </p>
         </div>
 
@@ -151,7 +151,7 @@ export function EmployeesPanel({
             </div>
 
             <p className="text-xs text-slate-300 leading-relaxed">
-              Boosts Worker and Researcher effectiveness by +15% per tier. Current RP rate:{' '}
+              Boosts Worker, Researcher, and Executive effectiveness by +15% per tier. Current RP rate:{' '}
               <span className="font-mono tabular-nums text-sky-400 font-semibold">
                 +{rpPerMin.toFixed(1)} RP/min
               </span>
@@ -231,7 +231,7 @@ export function EmployeesPanel({
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-slate-100 truncate">{b.name}</div>
                     <div className="text-[11px] text-slate-400 font-mono tabular-nums truncate">
-                      {st.owned} units · +{formatRate(rate)}
+                      {st.owned} {st.owned === 1 ? 'unit' : 'units'} · +{formatRate(rate)}
                     </div>
                   </div>
                 </div>

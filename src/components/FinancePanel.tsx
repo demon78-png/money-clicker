@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowDownRight, ArrowUpRight, Landmark } from 'lucide-react';
-import { BUSINESSES } from '../game/data';
+import { BUSINESSES, TREASURY_YIELD_RATE } from '../game/data';
 import {
   calcAssetValuation,
   calcBusinessPerSecond,
@@ -237,8 +237,11 @@ export function FinancePanel({
                 <h3 className="font-display font-bold text-sm text-slate-100">
                   Treasury Bonds
                 </h3>
-                <p className="text-xs text-slate-400">
-                  {state.research.quant_finance ? '0.125%/sec' : '0.10%/sec'} compoundable reserve yield
+                <p data-testid="treasury-yield-rate-label" className="text-xs text-slate-400">
+                  {state.research.quant_finance
+                    ? `${(TREASURY_YIELD_RATE * 125).toFixed(5)}%/sec (${(TREASURY_YIELD_RATE * 125 * 60).toFixed(3)}%/min)`
+                    : `${(TREASURY_YIELD_RATE * 100).toFixed(3)}%/sec (${(TREASURY_YIELD_RATE * 100 * 60).toFixed(2)}%/min)`}{' '}
+                  compoundable reserve yield
                 </p>
               </div>
             </div>

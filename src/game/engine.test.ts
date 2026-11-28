@@ -289,10 +289,10 @@ test('Milestone 2: global expansion, treasury bonds, market rivals, and empire l
   assert.equal(state.regions.europe, 25);
   assert.ok(Math.abs(getGlobalMultiplier(state) - 1.1) < 1e-9);
 
-  // Treasury deposit & yield & withdrawal
+  // Treasury deposit & balanced yield (0.005%/s => 10000 * 0.00005 = 0.5/s) & withdrawal
   state = investTreasury(state, 10000)!;
   assert.equal(state.treasuryInvested, 10000);
-  assert.equal(calcTreasuryPerSecond(state), 10);
+  assert.ok(Math.abs(calcTreasuryPerSecond(state) - 0.5) < 1e-9);
   assert.ok(calcNetWorth(state) >= 10000);
 
   state = withdrawTreasury(state, 4000)!;
@@ -306,4 +306,160 @@ test('Milestone 2: global expansion, treasury bonds, market rivals, and empire l
 
   const levelInfo = calcEmpireLevel(afterVertex);
   assert.ok(levelInfo.level >= 2);
+});
+
+test('Milestone 2 Stabilization - Finance: treasury validation, quant boost, and large-number safety', () => {
+  const base = { ...createInitialGameState(1000), money: 5000 };
+
+  // Rejects invalid, negative, sub-$1, NaN, Infinity, and over-balance investments
+  assert.equal(investTreasury(base, 0), null);
+  assert.equal(investTreasury(base, 0.5), null);
+  assert.equal(investTreasury(base, -100), null);
+  assert.equal(investTreasury(base, Number.NaN), null);
+  assert.equal(investTreasury(base, Number.POSITIVE_INFINITY), null);
+  assert.equal(investTreasury(base, 5001), null);
+  assert.equal(base.money, 5000);
+
+  // Valid deposit & quant_finance 1.25x yield boost (0.005%/s -> 0.00625%/s)
+  let invested = investTreasury(base, 2000)!;
+  assert.equal(invested.money, 3000);
+  assert.equal(invested.treasuryInvested, 2000);
+  assert.ok(Math.abs(calcTreasuryPerSecond(invested) - 0.1) < 1e-9);
+
+  invested = {
+    ...invested,
+    research: { ...invested.research, supply_chain: true, quant_finance: true },
+  };
+  assert.ok(Math.abs(calcTreasuryPerSecond(invested) - 0.125) < 1e-9);
+
+  // Withdrawal validation & clean redemption
+  assert.equal(withdrawTreasury(invested, 0), null);
+  assert.equal(withdrawTreasury(invested, -50), null);
+  assert.equal(withdrawTreasury(invested, Number.NaN), null);
+  assert.equal(withdrawTreasury(invested, Number.POSITIVE_INFINITY), null);
+  assert.equal(withdrawTreasury(invested, 2500), null);
+
+  const redeemed = withdrawTreasury(invested, 2000)!;
+  assert.equal(redeemed.treasuryInvested, 0);
+  assert.equal(redeemed.money, 5000);
+
+  // Large business counts & extreme monetary values remain finite and fast
+  const extremeCost = calcBusinessCost('lemonade', 0, 10000);
+  assert.ok(Number.isFinite(extremeCost) && extremeCost > 0);
+  const megaState = {
+    ...createInitialGameState(1000),
+    money: 1e35,
+    treasuryInvested: 1e34,
+    businesses: {
+      ...createInitialGameState(1000).businesses,
+      lemonade: { owned: 10000, level: 1001 },
+    },
+  };
+  assert.ok(Number.isFinite(calcNetWorth(megaState)));
+  assert.equal(formatMoney(1e33), '$1.00Dc');
+  assert.ok(formatMoney(1e38).startsWith('$1.00e+38'));
+  assert.equal(formatMoney(Number.POSITIVE_INFINITY), '$∞');
+});
+
+test('Milestone 2 Stabilization - Staff: costs, max caps, insufficient funds, training, and global upgrade synergy', () => {
+  let state = { ...createInitialGameState(1000), money: 100 };
+  // Cannot hire when cash < cost ($150 for first worker) -> no negative balance
+  assert.equal(hireStaff(state, 'workers'), null);
+  assert.equal(state.money, 100);
+
+  // Max count limits enforced cleanly
+  let rich = { ...createInitialGameState(1000), money: 1e18, lifetimeEarned: 1e18 };
+  for (let i = 0; i < 50; i++) {
+    rich = hireStaff(rich, 'workers')!;
+  }
+  assert.equal(rich.staff.workers, 50);
+  assert.equal(hireStaff(rich, 'workers'), null);
+
+  // Training scales workers, researchers, AND executive click power (+15%/tier), max tier 5
+  rich = hireStaff(rich, 'researchers')!;
+  rich = hireStaff(rich, 'executives')!;
+  const preTrainClick = calcClickValue(rich);
+  const preTrainRp = calcResearchPerSecond(rich);
+  rich = trainStaff(rich)!;
+  assert.equal(rich.staff.trainingLevel, 1);
+  assert.ok(calcClickValue(rich) > preTrainClick);
+  assert.ok(calcResearchPerSecond(rich) > preTrainRp);
+
+  for (let i = 1; i < 5; i++) {
+    rich = trainStaff(rich)!;
+  }
+  assert.equal(rich.staff.trainingLevel, 5);
+  assert.equal(trainStaff(rich), null);
+
+  // Staff multiplier stacks cleanly with global upgrades
+  rich = buyBusiness(rich, 'pizza', 1)!.state;
+  const beforeUpgrade = calcBusinessPerSecond(rich, 'pizza');
+  rich = buyUpgrade(rich, 'multi1')!;
+  assert.ok(Math.abs(calcBusinessPerSecond(rich, 'pizza') - beforeUpgrade * 2) < 1e-6);
+});
+
+test('Milestone 2 Stabilization - Research: all 6 nodes, prerequisites, duplicate/negative RP prevention, and exact effects', () => {
+  let state = { ...createInitialGameState(1000), money: 1e8, lifetimeEarned: 1e8, researchPoints: 5 };
+  // Cannot buy supply_chain (cost 10 RP) with 5 RP -> RP stays non-negative
+  assert.equal(buyResearch(state, 'supply_chain'), null);
+  assert.equal(state.researchPoints, 5);
+
+  state = { ...state, researchPoints: 500 };
+  state = buyBusiness(state, 'newsstand', 1)!.state;
+  state = hireStaff(state, 'researchers')!;
+
+  // Locked nodes rejected before prerequisites
+  assert.equal(buyResearch(state, 'global_logistics'), null);
+  assert.equal(buyResearch(state, 'autonomous_core'), null);
+
+  // Unlock full tree in valid prerequisite order (10+25+45+75+120+220 = 495 RP)
+  state = buyResearch(state, 'supply_chain')!;
+  assert.equal(buyResearch(state, 'supply_chain'), null); // no duplicate purchase
+  assert.equal(buyResearch(state, 'global_logistics'), null); // still needs automation_ai & quant_finance
+  state = buyResearch(state, 'lean_ops')!;
+  state = buyResearch(state, 'quant_finance')!;
+  state = buyResearch(state, 'automation_ai')!;
+  state = buyResearch(state, 'global_logistics')!;
+  const beforeAutoRp = calcResearchPerSecond(state);
+  state = buyResearch(state, 'autonomous_core')!;
+
+  assert.equal(state.researchPoints, 5);
+  assert.ok(Math.abs(calcResearchPerSecond(state) - beforeAutoRp * 2) < 1e-9);
+  assert.equal(getOfflineRateFactor(state), 0.6);
+  assert.equal(getEffectiveManagerMultiplier(state), 1.35);
+});
+
+test('Milestone 2 Stabilization - Regions & Progression: all 6 regions, discounts, 100% cap, and prestige interaction', () => {
+  let state = { ...createInitialGameState(1000), money: 1e14, lifetimeEarned: 4e12, lifetimeAllTimeEarned: 4e12, researchPoints: 2000 };
+  assert.equal(expandRegion(state, 'north_america'), null); // already 100%
+
+  // Insufficient RP blocks Europe even with huge cash
+  const noRp = { ...state, researchPoints: 1 };
+  assert.equal(expandRegion(noRp, 'europe'), null);
+
+  // Expand Europe from 0 -> 100% in 4 steps, cannot exceed 100%
+  for (let i = 0; i < 4; i++) {
+    state = expandRegion(state, 'europe')!;
+  }
+  assert.equal(state.regions.europe, 100);
+  assert.equal(expandRegion(state, 'europe'), null);
+  assert.ok(Math.abs(getGlobalMultiplier(state) - 1.25) < 1e-9); // +0.10 unlock + 0.15 full
+
+  // Expand remaining 4 regions to 25% and verify multiplier stacking
+  state = expandRegion(state, 'asia_pacific')!;
+  state = expandRegion(state, 'south_america')!;
+  state = expandRegion(state, 'middle_east_africa')!;
+  state = expandRegion(state, 'oceania')!;
+  assert.ok(state.regions.oceania === 25);
+
+  // Claim rival & perform prestige: rivalsDefeated persists while Milestone 2 run-state resets
+  state = claimRivalMilestone(state, 'vertex')!;
+  state = claimRivalMilestone(state, 'apex')!;
+  const prestiged = performPrestige(state, 9000)!;
+  assert.equal(prestiged.state.rivalsDefeated.vertex, true);
+  assert.equal(prestiged.state.rivalsDefeated.apex, true);
+  assert.equal(prestiged.state.treasuryInvested, 0);
+  assert.equal(prestiged.state.researchPoints, 0);
+  assert.equal(prestiged.state.regions.europe, 0);
+  assert.equal(prestiged.state.regions.north_america, 100);
 });

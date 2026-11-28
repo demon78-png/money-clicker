@@ -35,9 +35,16 @@ export const ParticleCanvas = forwardRef<ParticleCanvasHandle>(function Particle
   );
   const cursorRef = useRef(0);
   const rafRef = useRef<number | null>(null);
+  const startLoopRef = useRef<(() => void) | null>(null);
 
   useImperativeHandle(ref, () => ({
     spawnBurst(clientX?: number, clientY?: number, count = 8, color = '#FBBF24') {
+      if (
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      ) {
+        return;
+      }
       const canvas = canvasRef.current;
       if (!canvas) return;
       const originX = clientX ?? canvas.clientWidth * 0.5;
@@ -60,6 +67,8 @@ export const ParticleCanvas = forwardRef<ParticleCanvasHandle>(function Particle
         p.decay = 0.024 + Math.random() * 0.014;
         p.color = color;
       }
+
+      startLoopRef.current?.();
     },
   }));
 
@@ -90,6 +99,7 @@ export const ParticleCanvas = forwardRef<ParticleCanvasHandle>(function Particle
       const h = window.innerHeight;
       ctx.clearRect(0, 0, w, h);
 
+      let anyActive = false;
       const pool = poolRef.current;
       for (let i = 0; i < POOL_SIZE; i++) {
         const p = pool[i];
@@ -102,6 +112,7 @@ export const ParticleCanvas = forwardRef<ParticleCanvasHandle>(function Particle
           p.active = false;
           continue;
         }
+        anyActive = true;
         ctx.globalAlpha = Math.max(0, p.life);
         ctx.fillStyle = p.color;
         ctx.beginPath();
@@ -109,13 +120,27 @@ export const ParticleCanvas = forwardRef<ParticleCanvasHandle>(function Particle
         ctx.fill();
       }
       ctx.globalAlpha = 1;
+
+      if (anyActive) {
+        rafRef.current = requestAnimationFrame(render);
+      } else {
+        rafRef.current = null;
+      }
+    };
+
+    startLoopRef.current = () => {
+      if (rafRef.current !== null) return;
+      lastTs = performance.now();
       rafRef.current = requestAnimationFrame(render);
     };
 
-    rafRef.current = requestAnimationFrame(render);
     return () => {
+      startLoopRef.current = null;
       window.removeEventListener('resize', resize);
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
     };
   }, []);
 

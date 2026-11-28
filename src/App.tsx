@@ -166,6 +166,17 @@ export default function App() {
     [showToast]
   );
 
+  const handleManualSave = useCallback(() => {
+    persistState(latestStateRef.current, true, true);
+  }, [persistState]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+    };
+  }, []);
+
   // Set game state attribute for accessibility/testability
   useEffect(() => {
     document.body.dataset.state = prestigeOpen || resetOpen ? 'paused' : 'playing';
@@ -437,7 +448,7 @@ export default function App() {
         savedNotice={savedNotice}
         onToggleMute={handleToggleMute}
         onOpenPrestige={() => setPrestigeOpen(true)}
-        onSave={() => persistState(gameState, true, true)}
+        onSave={handleManualSave}
         onOpenReset={() => setResetOpen(true)}
       />
 

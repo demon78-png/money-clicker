@@ -377,9 +377,10 @@ export function calcBusinessPerSecond(state: GameState, businessId: BusinessId):
 
 export function calcTreasuryPerSecond(state: GameState): number {
   const principal = state.treasuryInvested ?? 0;
-  if (principal <= 0) return 0;
+  if (!Number.isFinite(principal) || principal <= 0) return 0;
   const boost = state.research?.quant_finance ? 1.25 : 1;
-  return principal * TREASURY_YIELD_RATE * boost;
+  const rate = principal * TREASURY_YIELD_RATE * boost;
+  return Number.isFinite(rate) ? rate : MAX_SAFE_FINITE_MONEY;
 }
 
 export function calcTotalPerSecond(state: GameState): number {
@@ -405,10 +406,13 @@ export function calcClickValue(state: GameState): number {
   let baseClick = 1;
   if (state.upgrades.clicker1) baseClick += UPGRADE_MAP.clicker1.value;
   if (state.upgrades.clicker2) baseClick += UPGRADE_MAP.clicker2.value;
-  const executiveBonus = 1 + (state.staff?.executives ?? 0) * 0.05;
+  const trainingScale = 1 + (state.staff?.trainingLevel ?? 0) * 0.15;
+  const executiveBonus = 1 + (state.staff?.executives ?? 0) * 0.05 * trainingScale;
   const leanClickBonus = state.research?.lean_ops ? 1.1 : 1;
   return baseClick * executiveBonus * leanClickBonus * getGlobalMultiplier(state);
 }
+
+const MAX_SAFE_FINITE_MONEY = 1e300;
 
 export function calcBusinessCost(
   businessId: BusinessId,
@@ -416,12 +420,33 @@ export function calcBusinessCost(
   quantity: number
 ): number {
   const cfg = BUSINESS_MAP[businessId];
-  if (!cfg || quantity <= 0) return 0;
-  let total = 0;
-  for (let i = 0; i < quantity; i++) {
-    total += Math.floor(cfg.baseCost * Math.pow(COST_GROWTH_RATE, currentOwned + i));
+  if (!cfg || !Number.isFinite(currentOwned) || !Number.isFinite(quantity) || quantity <= 0) {
+    return 0;
   }
-  return total;
+  const start = Math.max(0, Math.floor(currentOwned));
+  const count = Math.floor(quantity);
+  if (count <= 100) {
+    let total = 0;
+    for (let i = 0; i < count; i++) {
+      const unitCost = cfg.baseCost * Math.pow(COST_GROWTH_RATE, start + i);
+      if (!Number.isFinite(unitCost) || total + unitCost > MAX_SAFE_FINITE_MONEY) {
+        return MAX_SAFE_FINITE_MONEY;
+      }
+      total += Math.floor(unitCost);
+    }
+    return total;
+  }
+  // O(1) closed-form geometric sum for large quantities (prevents UI/valuation stalls and overflow)
+  const firstTerm = cfg.baseCost * Math.pow(COST_GROWTH_RATE, start);
+  const growthPow = Math.pow(COST_GROWTH_RATE, count);
+  if (!Number.isFinite(firstTerm) || !Number.isFinite(growthPow)) {
+    return MAX_SAFE_FINITE_MONEY;
+  }
+  const total = firstTerm * ((growthPow - 1) / (COST_GROWTH_RATE - 1));
+  if (!Number.isFinite(total) || total > MAX_SAFE_FINITE_MONEY) {
+    return MAX_SAFE_FINITE_MONEY;
+  }
+  return Math.floor(total);
 }
 
 export function calcMaxAffordableQuantity(
@@ -431,7 +456,9 @@ export function calcMaxAffordableQuantity(
   maxCap = 100
 ): { quantity: number; cost: number } {
   const cfg = BUSINESS_MAP[businessId];
-  if (!cfg || money <= 0) return { quantity: 0, cost: 0 };
+  if (!cfg || !Number.isFinite(currentOwned) || !Number.isFinite(money) || money <= 0) {
+    return { quantity: 0, cost: 0 };
+  }
 
   let quantity = 0;
   let totalCost = 0;
@@ -656,26 +683,34 @@ export function expandRegion(state: GameState, regionId: RegionId): GameState | 
 
 // Milestone 2: Finance Treasury Bonds
 export function investTreasury(state: GameState, amount: number): GameState | null {
-  if (!Number.isFinite(amount) || amount <= 0) return null;
+  if (!Number.isFinite(amount) || amount < 1) return null;
+  if (!Number.isFinite(state.money) || state.money < 1) return null;
+  if (amount > state.money + 1e-6) return null;
   const deposit = Math.min(state.money, amount);
   if (deposit < 1) return null;
+  const nextTreasury = state.treasuryInvested + deposit;
+  if (!Number.isFinite(nextTreasury)) return null;
 
   return {
     ...state,
-    money: state.money - deposit,
-    treasuryInvested: state.treasuryInvested + deposit,
+    money: Math.max(0, state.money - deposit),
+    treasuryInvested: nextTreasury,
   };
 }
 
 export function withdrawTreasury(state: GameState, amount: number): GameState | null {
   if (!Number.isFinite(amount) || amount <= 0) return null;
+  if (!Number.isFinite(state.treasuryInvested) || state.treasuryInvested <= 0) return null;
+  if (amount > state.treasuryInvested + 1e-6) return null;
   const withdraw = Math.min(state.treasuryInvested, amount);
   if (withdraw <= 0) return null;
+  const nextMoney = state.money + withdraw;
+  if (!Number.isFinite(nextMoney)) return null;
 
   return {
     ...state,
-    money: state.money + withdraw,
-    treasuryInvested: state.treasuryInvested - withdraw,
+    money: nextMoney,
+    treasuryInvested: Math.max(0, state.treasuryInvested - withdraw),
   };
 }
 
@@ -685,14 +720,19 @@ export function calcAssetValuation(state: GameState): number {
   for (const b of BUSINESSES) {
     const owned = state.businesses[b.id].owned;
     if (owned > 0) {
-      businessAssets += calcBusinessCost(b.id, 0, owned) * 0.7;
+      const part = calcBusinessCost(b.id, 0, owned) * 0.7;
+      if (Number.isFinite(part)) {
+        businessAssets += part;
+      }
     }
   }
-  return businessAssets + (state.treasuryInvested ?? 0);
+  const total = businessAssets + (state.treasuryInvested ?? 0);
+  return Number.isFinite(total) ? total : MAX_SAFE_FINITE_MONEY;
 }
 
 export function calcNetWorth(state: GameState): number {
-  return state.money + calcAssetValuation(state);
+  const total = state.money + calcAssetValuation(state);
+  return Number.isFinite(total) ? total : MAX_SAFE_FINITE_MONEY;
 }
 
 export function calcEmpireLevel(state: GameState): EmpireLevelInfo {
@@ -747,16 +787,21 @@ export function claimRivalMilestone(state: GameState, rivalId: RivalId): GameSta
 export function tickGame(state: GameState, dtSeconds: number): GameState {
   if (!Number.isFinite(dtSeconds) || dtSeconds <= 0) return state;
   const clampedDt = Math.min(dtSeconds, 60);
-  const earned = calcTotalPerSecond(state) * clampedDt;
-  const earnedRP = calcResearchPerSecond(state) * clampedDt;
+  const rawEarned = calcTotalPerSecond(state) * clampedDt;
+  const earned = Number.isFinite(rawEarned) && rawEarned > 0 ? rawEarned : 0;
+  const rawEarnedRP = calcResearchPerSecond(state) * clampedDt;
+  const earnedRP = Number.isFinite(rawEarnedRP) && rawEarnedRP > 0 ? rawEarnedRP : 0;
+
+  const clampMoney = (v: number) =>
+    !Number.isFinite(v) ? MAX_SAFE_FINITE_MONEY : Math.min(MAX_SAFE_FINITE_MONEY, v);
 
   return {
     ...state,
-    money: state.money + earned,
-    lifetimeEarned: state.lifetimeEarned + earned,
-    lifetimeAllTimeEarned: state.lifetimeAllTimeEarned + earned,
+    money: clampMoney(state.money + earned),
+    lifetimeEarned: clampMoney(state.lifetimeEarned + earned),
+    lifetimeAllTimeEarned: clampMoney(state.lifetimeAllTimeEarned + earned),
     playTimeSeconds: state.playTimeSeconds + clampedDt,
-    researchPoints: state.researchPoints + earnedRP,
+    researchPoints: clampMoney(state.researchPoints + earnedRP),
   };
 }
 
@@ -820,22 +865,33 @@ export function performPrestige(
 }
 
 export function formatMoney(n: number): string {
-  if (!Number.isFinite(n) || n <= 0) return '$0';
+  if (Number.isNaN(n) || n <= 0) return '$0';
+  if (!Number.isFinite(n)) return '$∞';
   if (n < 1) return '$' + n.toFixed(2);
   if (n < 1000) return '$' + Math.floor(n).toString();
-  const tiers = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx', 'Sp', 'Oc'];
-  let val = n;
-  let i = 0;
-  while (val >= 1000 && i < tiers.length - 1) {
-    val /= 1000;
-    i++;
+  const tiers = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx', 'Sp', 'Oc', 'No', 'Dc'];
+  let i = Math.max(0, Math.min(tiers.length - 1, Math.floor(Math.log10(n) / 3 + 1e-12)));
+  let val = n / Math.pow(1000, i);
+  if (val < 1 && i > 0) {
+    i--;
+    val = n / Math.pow(1000, i);
+  }
+  const initialDecimals = val < 10 ? 2 : val < 100 ? 1 : 0;
+  if (Number(val.toFixed(initialDecimals)) >= 1000) {
+    if (i < tiers.length - 1) {
+      i++;
+      val = n / Math.pow(1000, i);
+    } else {
+      return '$' + n.toExponential(2);
+    }
   }
   const decimals = val < 10 ? 2 : val < 100 ? 1 : 0;
   return '$' + val.toFixed(decimals) + tiers[i];
 }
 
 export function formatRate(n: number): string {
-  if (!Number.isFinite(n) || n <= 0) return '$0/s';
+  if (Number.isNaN(n) || n <= 0) return '$0/s';
+  if (!Number.isFinite(n)) return '$∞/s';
   if (n < 10) return '$' + n.toFixed(2) + '/s';
   return formatMoney(n) + '/s';
 }

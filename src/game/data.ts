@@ -28,7 +28,8 @@ export const OFFLINE_RATE_FACTOR = 0.5;
 export const OFFLINE_QUANT_RATE_FACTOR = 0.6;
 export const PRESTIGE_DIVISOR = 1e12;
 export const PRESTIGE_BONUS_PER_POINT = 0.25;
-export const TREASURY_YIELD_RATE = 0.001; // 0.1% per second on invested principal
+// 0.005%/sec (0.30%/min, 18%/hr) safe fixed yield so bonds complement operations without exponential compounding exploits
+export const TREASURY_YIELD_RATE = 0.00005;
 export const MAX_STAFF_TRAINING_LEVEL = 5;
 
 export const BUSINESSES: readonly BusinessConfig[] = [
@@ -251,7 +252,7 @@ export const RESEARCH_NODES: readonly ResearchConfig[] = [
     name: 'Algorithmic Treasury',
     costRP: 45,
     requires: ['supply_chain'],
-    desc: '+20% global revenue and boosts offline earnings factor from 50% to 60%.',
+    desc: '+20% global revenue, +25% Treasury bond yield, and boosts offline earnings from 50% to 60%.',
     incomeMultiplier: 1.2,
     offlineRateOverride: OFFLINE_QUANT_RATE_FACTOR,
     tier: 2,

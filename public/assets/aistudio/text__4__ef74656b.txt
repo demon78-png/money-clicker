@@ -1,0 +1,324 @@
+BUSINESS EMPIRE — MILESTONE 2 BUG FIX, STABILIZATION & VERIFICATION
+
+You are a senior game developer, software architect, TypeScript engineer, and QA specialist.
+
+Your task is to inspect, debug, stabilize, and thoroughly test the existing Business Empire game after its initial Milestone 2 implementation.
+
+This is an existing project. Do not rebuild it from scratch.
+
+1. PROJECT CONTEXT
+
+GitHub repository:
+https://github.com/demon78-png/money-clicker
+
+Main branch:
+main
+
+Latest reviewed commit:
+e9ddd85
+
+Milestone 1 is complete and was locally verified.
+
+Milestone 2 has introduced:
+
+- Employee and staff systems.
+- Finance dashboard.
+- Treasury bonds.
+- Research tree with six technologies.
+- Regional expansion with six regions.
+- Empire levels.
+- Rival takeover milestones.
+- Save version 3 and v2-to-v3 migration.
+
+2. CRITICAL RULES
+
+- Preserve every working Milestone 1 feature.
+- Do not remove existing game mechanics.
+- Do not redesign the entire interface.
+- Do not start Milestone 3.
+- Do not add major new features during this stabilization phase.
+- Inspect the actual source code before editing.
+- Fix root causes rather than hiding errors.
+- Keep the game responsive on desktop and mobile.
+- Maintain compatibility with existing player saves.
+- Never claim a test passed unless it actually ran successfully.
+
+3. AUDIT THE ENTIRE PROJECT
+
+Inspect:
+
+- src/game/
+- src/components/
+- src/App.tsx
+- src/game/storage.ts
+- src/game/engine.ts
+- package.json
+- bun.lock
+- .github/workflows/ci.yml
+
+Identify:
+
+- Runtime errors.
+- TypeScript errors.
+- Incorrect calculations.
+- Broken UI interactions.
+- Save and migration bugs.
+- Performance problems.
+- Mobile responsiveness issues.
+- Missing test coverage.
+- Incomplete or misleading functionality.
+
+Produce a prioritized bug list before making changes.
+
+4. FIX THE FINANCE SYSTEM
+
+Inspect the treasury bonds and finance calculations.
+
+Important issue to investigate:
+
+The current treasury yield reportedly pays 0.1% of invested principal every second.
+
+Verify whether this is intentional.
+
+Requirements:
+
+- Ensure the yield is economically balanced.
+- Avoid accidental exponential income exploits.
+- Prevent negative investments.
+- Validate investment amounts.
+- Ensure treasury balances remain correct after reloads.
+- Ensure offline earnings and treasury rewards cannot be claimed twice.
+- Display accurate investment returns.
+- Handle extremely large monetary values safely.
+
+Add automated tests for investment, withdrawal, yield calculations, invalid inputs, and save/load behavior.
+
+Do not arbitrarily change the game's economy without documenting the reason.
+
+5. FIX THE EMPLOYEE AND STAFF SYSTEM
+
+Inspect employee hiring, training, salaries, manager assignments, and income bonuses.
+
+Verify:
+
+- Employees have correct costs.
+- Salaries are deducted correctly.
+- Training produces meaningful effects.
+- Managers cannot be assigned incorrectly.
+- Manager bonuses are not duplicated.
+- Employee progress survives reloads.
+- Hiring and upgrading cannot produce negative balances.
+- Employee bonuses correctly interact with existing global upgrades.
+
+Add automated tests for all important calculations.
+
+6. FIX THE RESEARCH SYSTEM
+
+Inspect all six existing technologies.
+
+Verify:
+
+- Research costs are calculated correctly.
+- Research prerequisites work.
+- Research points cannot become negative.
+- Completed technologies cannot be purchased twice.
+- Bonuses actually affect game calculations.
+- Research progress persists after reload.
+- Locked technologies cannot be purchased.
+- Research effects do not stack accidentally.
+
+Add tests for prerequisites, purchases, bonuses, invalid purchases, and save persistence.
+
+Do not add a large number of new technologies yet.
+
+7. FIX REGIONAL EXPANSION
+
+Inspect all six existing regions.
+
+Verify:
+
+- Unlock requirements.
+- Expansion costs.
+- Regional income modifiers.
+- Regional bonuses.
+- Duplicate expansion prevention.
+- Progression and save persistence.
+- Correct interaction with existing businesses.
+- Mobile interface behavior.
+
+Ensure players cannot unlock regions without meeting the requirements.
+
+Add automated tests for regional purchases and calculations.
+
+8. FIX EMPIRE PROGRESSION AND RIVAL MILESTONES
+
+Inspect empire levels and rival takeover milestones.
+
+Verify:
+
+- Level requirements.
+- Rewards.
+- Progress calculations.
+- Unlock conditions.
+- Duplicate reward prevention.
+- Save persistence.
+- Interactions with prestige and existing progression.
+
+Important distinction:
+
+Rival takeover milestones are not a complete AI competitor system.
+
+Do not label them as intelligent AI competitors.
+
+Keep the current implementation stable while preparing it for future expansion.
+
+9. SAVE SYSTEM AND MIGRATION SAFETY
+
+The current save system uses version 3.
+
+Verify:
+
+- v1-to-v2 migration compatibility.
+- v2-to-v3 migration compatibility.
+- Existing player progress is preserved.
+- Invalid data is rejected safely.
+- Corrupted saves do not overwrite valid progress.
+- Backup recovery remains reliable.
+- Offline earnings checkpoints remain functional.
+- All new Milestone 2 data persists correctly.
+- Reset functionality clears the correct storage keys.
+
+Add tests for all migration and recovery scenarios.
+
+Never remove the offline anti-duplication protection implemented in Milestone 1.
+
+10. USER INTERFACE AND MOBILE TESTING
+
+Test every existing panel and interaction.
+
+Check:
+
+- Finance dashboard.
+- Employee panel.
+- Research tree.
+- Regional expansion.
+- Empire progression.
+- Business dashboard.
+- Statistics.
+- Prestige.
+- Modals.
+- Navigation.
+
+Mobile requirements:
+
+- No horizontal overflow.
+- Buttons must be easy to tap.
+- Panels must resize correctly.
+- No overlapping elements.
+- No broken navigation.
+- No frozen interface.
+- Touch interactions must work.
+
+Preserve the premium visual design.
+
+11. PERFORMANCE
+
+Inspect:
+
+- Unnecessary React re-renders.
+- Expensive calculations.
+- Repeated DOM updates.
+- Unnecessary animation loops.
+- Large save operations.
+- Memory leaks.
+- Event listener cleanup.
+
+Improve performance without removing visual effects or gameplay features.
+
+12. AUTOMATED TESTING
+
+Add missing tests and execute:
+
+bun install --frozen-lockfile
+bun run test
+bun run lint
+bun run build
+
+Also perform browser testing where available.
+
+Test:
+
+- Existing Milestone 1 functionality.
+- Finance.
+- Employees.
+- Research.
+- Regional expansion.
+- Empire progression.
+- Save migration.
+- Offline earnings.
+- Mobile layout.
+
+If any command fails, investigate and fix the actual cause.
+
+Do not report success for unexecuted tests.
+
+13. GITHUB WORKFLOW
+
+Work on a dedicated branch:
+
+milestone-2-stabilization
+
+Do not commit directly to main.
+
+Inspect the current repository state before creating or updating branches.
+
+Create a pull request when the work is complete.
+
+Do not merge without my explicit permission.
+
+Ensure GitHub Actions runs:
+
+- Dependency installation.
+- Automated tests.
+- TypeScript checks.
+- Production build.
+
+Use the committed Bun lockfile and frozen installation.
+
+14. FINAL REPORT
+
+Provide a detailed report with:
+
+1. Every bug discovered.
+2. Every bug fixed.
+3. Files changed.
+4. Tests added.
+5. Tests executed and results.
+6. Finance balancing changes.
+7. Employee system verification.
+8. Research system verification.
+9. Regional expansion verification.
+10. Save migration verification.
+11. Mobile and browser testing.
+12. GitHub Actions status.
+13. Remaining issues.
+
+Use these exact statuses:
+
+- FIXED AND VERIFIED
+- FIXED BUT NOT VERIFIED
+- STILL NEEDS FIXING
+
+FINAL INSTRUCTION
+
+Your priority is to make the current Milestone 2 implementation stable, balanced, secure, and reliable.
+
+Do not begin new major features.
+
+Do not start Milestone 3.
+
+Do not remove or break Milestone 1 functionality.
+
+Stop when the stabilization work is complete and wait for my approval before proceeding.
+
+The goal is a reliable foundation for the next stage of Business Empire.

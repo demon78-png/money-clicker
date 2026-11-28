@@ -370,13 +370,60 @@ test('Milestone 2: migrates v2 save to v3 safely and persists Milestone 2 fields
   assert.equal(storage.getItem(SAVE_BACKUP_KEY), v2Raw);
 
   // Rejects corrupted Milestone 2 fields without overwriting primary save
-  const badV3 = JSON.stringify({
-    ...migrated.state,
-    staff: { workers: -5 },
+  const badVariants = [
+    { ...migrated.state, staff: { workers: -5 } },
+    { ...migrated.state, regions: { europe: -25 } },
+    { ...migrated.state, researchPoints: -10 },
+    { ...migrated.state, treasuryInvested: -100 },
+  ];
+  for (const variant of badVariants) {
+    const rawBad = JSON.stringify(variant);
+    const corruptM2Storage = createMemoryStorage({ [SAVE_STORAGE_KEY]: rawBad });
+    const corruptRes = loadSaveFromStorage(corruptM2Storage, 2000);
+    assert.equal(corruptRes.status, 'corrupted');
+    assert.equal(corruptRes.allowAutoPersist, false);
+    assert.equal(corruptM2Storage.getItem(SAVE_STORAGE_KEY), rawBad);
+  }
+});
+
+test('Milestone 2 Stabilization: full v3 round-trip preserves staff, research, regions, treasury, and rivals without duplicate offline rewards', () => {
+  const storage = createMemoryStorage();
+  let state = createInitialGameState(0);
+  state = {
+    ...state,
+    money: 50000,
+    lifetimeEarned: 50000,
+    lifetimeAllTimeEarned: 50000,
+    researchPoints: 42.5,
+    treasuryInvested: 20000,
+    staff: { workers: 3, researchers: 2, executives: 1, trainingLevel: 2 },
+    research: { ...state.research, supply_chain: true, lean_ops: true },
+    regions: { ...state.regions, europe: 50 },
+    rivalsDefeated: { ...state.rivalsDefeated, vertex: true },
+  };
+
+  assert.equal(saveGameToStorage(storage, state, 0), true);
+
+  // Load after 1000s: treasury yield = 20000 * 0.00005 = $1/s -> 1000 * 1 * 0.5 = $500 offline
+  const firstLoad = loadSaveFromStorage(storage, 1_000_000);
+  assert.equal(firstLoad.status, 'loaded');
+  assert.equal(firstLoad.state.saveVersion, CURRENT_SAVE_VERSION);
+  assert.equal(firstLoad.state.treasuryInvested, 20000);
+  assert.deepEqual(firstLoad.state.staff, {
+    workers: 3,
+    researchers: 2,
+    executives: 1,
+    trainingLevel: 2,
   });
-  const corruptM2Storage = createMemoryStorage({ [SAVE_STORAGE_KEY]: badV3 });
-  const corruptRes = loadSaveFromStorage(corruptM2Storage, 2000);
-  assert.equal(corruptRes.status, 'corrupted');
-  assert.equal(corruptRes.allowAutoPersist, false);
-  assert.equal(corruptM2Storage.getItem(SAVE_STORAGE_KEY), badV3);
+  assert.equal(firstLoad.state.research.supply_chain, true);
+  assert.equal(firstLoad.state.research.lean_ops, true);
+  assert.equal(firstLoad.state.regions.europe, 50);
+  assert.equal(firstLoad.state.rivalsDefeated.vertex, true);
+  assert.ok(Math.abs(firstLoad.offlineEarned - 500) < 1e-6);
+
+  // Immediate consecutive reload awards 0 duplicate treasury offline income or RP
+  const secondLoad = loadSaveFromStorage(storage, 1_000_000);
+  assert.equal(secondLoad.offlineEarned, 0);
+  assert.equal(secondLoad.state.money, firstLoad.state.money);
+  assert.equal(secondLoad.state.researchPoints, firstLoad.state.researchPoints);
 });
