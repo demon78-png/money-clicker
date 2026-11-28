@@ -1,0 +1,263 @@
+BUSINESS EMPIRE — MILESTONE 1 FINAL FIX PROMPT
+
+Project
+
+- GitHub repository: "demon78-png/money-clicker"
+- Latest reviewed commit: "80fabf7afd5212c5665069c4fbff967688e6ebc6"
+- Current architecture: React + TypeScript + Vite
+- Current objective: Complete and verify Milestone 1.
+
+CRITICAL INSTRUCTION
+
+Do not begin Milestone 2.
+
+Do not rebuild the application from scratch. Do not replace the current architecture. Do not unnecessarily rewrite working components or remove existing features.
+
+First inspect the current repository and understand its implementation. Preserve all working improvements already made in Milestone 1.
+
+Your task is to repair the remaining issues listed below, add appropriate automated tests, and verify that the project builds successfully.
+
+---
+
+1. FIX THE MANAGER SYSTEM
+
+Current problem
+
+Managers can be enabled and disabled, but their state does not meaningfully affect business income.
+
+Required implementation
+
+- Make managers produce a real, measurable gameplay benefit.
+- Connect manager effects to the actual income calculation in the game engine.
+- Ensure manager effects apply to the correct business.
+- Ensure disabled managers do not provide their benefits.
+- Prevent manager bonuses from being applied more than once.
+- Display manager status and benefits clearly in the interface.
+- Keep manager effects compatible with saving and loading.
+
+Use a balanced, transparent bonus system. Do not introduce complicated mechanics that are unnecessary for Milestone 1.
+
+Required tests
+
+- Enabling a manager changes the relevant business income.
+- Disabling a manager removes that benefit.
+- A manager does not affect unrelated businesses.
+- Repeated income calculations do not stack the same bonus repeatedly.
+- Manager state survives saving and loading.
+
+---
+
+2. IMPLEMENT SAFE SAVE MIGRATION AND RECOVERY
+
+Current problem
+
+The game uses the existing "bizempire_v1" save key, but a complete versioned migration and recovery system has not been verified.
+
+A failed save load must never silently result in a fresh game that later overwrites the player's existing progress.
+
+Required implementation
+
+Create a reliable save system with:
+
+- Explicit save schema versions.
+- Validation of loaded save data.
+- Safe migration from the existing "bizempire_v1" format.
+- A backup of the original save before migration.
+- Recovery from a valid backup when the primary save is corrupted.
+- Clear handling of unsupported or invalid save versions.
+- A visible recovery message when appropriate.
+- Protection against overwriting existing progress when migration fails.
+
+Important rules
+
+- Preserve the original save until migration succeeds.
+- Never silently replace an unreadable save with a new game.
+- Do not assume every old save contains every expected property.
+- Use safe defaults only when they cannot destroy or misinterpret existing progress.
+- Keep the save format extensible for future milestones.
+
+Required tests
+
+1. Load a valid existing save.
+2. Migrate an older save successfully.
+3. Preserve a backup before migration.
+4. Detect corrupted save data.
+5. Recover from a valid backup.
+6. Handle missing optional properties safely.
+7. Confirm migration failure does not overwrite the original save.
+8. Confirm a newly created save can be loaded again.
+
+---
+
+3. FIX OFFLINE EARNINGS DUPLICATION
+
+Current problem
+
+Offline earnings use an eight-hour cap and a 50% reward factor. However, the updated timestamp and reward are not guaranteed to be persisted immediately after loading.
+
+This could allow the same offline period to be calculated again after an unexpected close.
+
+Required implementation
+
+- Calculate offline earnings from the last valid saved timestamp.
+- Keep the existing eight-hour cap and 50% factor unless a code-level issue requires a correction.
+- Persist the updated timestamp and reward immediately after processing offline earnings.
+- Ensure a processed offline period cannot be rewarded twice.
+- Handle invalid, missing, or future timestamps safely.
+- Avoid negative or unreasonable offline rewards.
+- Keep the offline earnings notification functional.
+
+Required tests
+
+- Offline earnings are calculated correctly.
+- The eight-hour cap is respected.
+- The 50% factor is applied correctly.
+- Reloading does not reward the same offline period twice.
+- Invalid timestamps do not produce unreasonable rewards.
+- Offline earnings are saved immediately after processing.
+
+---
+
+4. ADD A PROPER TEST COMMAND
+
+Current problem
+
+A test file exists, but a runnable test command has not been verified in "package.json".
+
+Required implementation
+
+- Inspect the current testing framework.
+- Configure a suitable test runner if one is missing.
+- Add a working "npm test" command.
+- Ensure TypeScript checks remain functional.
+- Keep tests isolated and repeatable.
+- Avoid adding unnecessary dependencies.
+
+Add or improve tests for:
+
+- Clicking and earning money.
+- Purchasing businesses.
+- Buy 10 affordability.
+- Prestige eligibility and rewards.
+- Manager income effects.
+- Save validation and migration.
+- Save recovery.
+- Offline earnings and duplicate prevention.
+
+Do not delete existing tests simply to make the test suite pass.
+
+---
+
+5. VERIFY THE BUILD AND ADD CONTINUOUS INTEGRATION
+
+Required implementation
+
+If the repository does not already have a suitable GitHub Actions workflow, add one.
+
+The workflow should:
+
+1. Check out the repository.
+2. Install the required Node.js version.
+3. Install dependencies using the repository's lockfile.
+4. Run the test suite.
+5. Run the TypeScript check.
+6. Run the production build.
+
+Use the package manager and scripts actually present in the repository.
+
+Do not claim a check passed unless it was actually executed successfully.
+
+---
+
+6. PROTECT EXISTING WORKING FEATURES
+
+The following features were already identified during the previous review. Preserve them and check that your changes do not break them:
+
+- React + TypeScript + Vite architecture.
+- Existing game engine separation.
+- Business purchasing.
+- Buy 10 affordability correction.
+- Functional statistics page.
+- Working navigation and tab switching.
+- Prestige button and modal.
+- Prestige eligibility and reward correction.
+- Mobile navigation.
+- Original HTML backup in "public/assets/aistudio/".
+- Existing nine businesses.
+- Existing visual design and responsive layout.
+
+Do not remove the original HTML backup.
+
+Do not replace the existing business system with placeholder content.
+
+---
+
+7. QUALITY REQUIREMENTS
+
+- Use clean, maintainable TypeScript.
+- Avoid duplicated game logic.
+- Keep calculations in the appropriate game-engine modules.
+- Keep React components focused on presentation and interaction.
+- Validate important data at system boundaries.
+- Handle errors visibly and safely.
+- Avoid unnecessary changes to styling.
+- Keep the game playable on mobile and desktop.
+- Do not introduce fake multiplayer functionality.
+- Do not add Milestone 2 features.
+
+---
+
+8. FINAL VERIFICATION
+
+After implementation, run the available project checks.
+
+At minimum, attempt:
+
+npm install
+npm test
+npm run build
+
+Also run the TypeScript check if it is a separate script.
+
+If a command fails:
+
+- Identify the actual cause.
+- Fix issues caused by your changes.
+- Rerun the relevant command.
+- Clearly report failures that remain unresolved.
+
+Do not fabricate test results.
+
+---
+
+9. FINAL REPORT
+
+When finished, provide a report containing:
+
+1. Files inspected.
+2. Files modified.
+3. Manager system changes.
+4. Save migration and recovery changes.
+5. Offline earnings fixes.
+6. Tests added.
+7. Test results.
+8. TypeScript check result.
+9. Production build result.
+10. GitHub Actions workflow status.
+11. Remaining known issues.
+
+Use these completion labels:
+
+- COMPLETE — implemented and verified.
+- PARTIAL — implemented but not fully verified.
+- NOT COMPLETE — still requires work.
+
+FINAL STOP CONDITION
+
+Once all Milestone 1 fixes are implemented and verified, STOP.
+
+Do not begin Milestone 2.
+
+Wait for my approval before proceeding.
+
+The goal is a stable, tested, recoverable Milestone 1 foundation — not a premature expansion of the game.

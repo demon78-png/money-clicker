@@ -113,6 +113,11 @@ export function StatsPanel({ state }: StatsPanelProps) {
                     <span className="text-slate-500 font-mono tabular-nums">
                       x{item.owned} (Lvl {item.level})
                     </span>
+                    {item.managerActive && (
+                      <span className="text-emerald-400 font-mono tabular-nums font-semibold">
+                        · Mgr +25%
+                      </span>
+                    )}
                   </div>
                   <div className="font-mono tabular-nums text-slate-300">
                     <span className="text-emerald-400">+{formatRate(item.rate)}</span>

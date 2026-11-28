@@ -47,6 +47,7 @@ export interface UpgradeConfig {
 }
 
 export interface GameState {
+  saveVersion: number;
   money: number;
   prestigePoints: number;
   totalPrestiges: number;
@@ -76,4 +77,26 @@ export interface PrestigePreview {
   nextPointLifetimeRequired: number;
   progressToNextPoint: number;
   canPrestige: boolean;
+}
+
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+export type SaveLoadStatus =
+  | 'fresh'
+  | 'loaded'
+  | 'migrated'
+  | 'recovered_from_backup'
+  | 'corrupted';
+
+export interface SaveLoadResult {
+  state: GameState;
+  status: SaveLoadStatus;
+  message: string | null;
+  offlineEarned: number;
+  offlineSeconds: number;
+  allowAutoPersist: boolean;
 }

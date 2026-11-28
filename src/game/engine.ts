@@ -2,6 +2,8 @@ import {
   BUSINESSES,
   BUSINESS_MAP,
   COST_GROWTH_RATE,
+  CURRENT_SAVE_VERSION,
+  MANAGER_INCOME_MULTIPLIER,
   OFFLINE_CAP_SECONDS,
   OFFLINE_RATE_FACTOR,
   PRESTIGE_BONUS_PER_POINT,
@@ -45,6 +47,7 @@ function createEmptyManagers(): Record<BusinessId, boolean> {
 
 export function createInitialGameState(now = Date.now()): GameState {
   return {
+    saveVersion: CURRENT_SAVE_VERSION,
     money: 0,
     prestigePoints: 0,
     totalPrestiges: 0,
@@ -120,9 +123,16 @@ export function sanitizeLoadedState(
   );
   const totalClicks = Math.floor(safeNonNegNumber(record.totalClicks, 0));
   const playTimeSeconds = safeNonNegNumber(record.playTimeSeconds, 0);
-  const lastSave = safeNonNegNumber(record.lastSave, now);
+  const rawLastSave =
+    typeof record.lastSave === 'number' &&
+    Number.isFinite(record.lastSave) &&
+    record.lastSave >= 0 &&
+    record.lastSave <= now
+      ? record.lastSave
+      : now;
 
   const hydrated: GameState = {
+    saveVersion: CURRENT_SAVE_VERSION,
     money,
     prestigePoints,
     totalPrestiges,
@@ -137,7 +147,7 @@ export function sanitizeLoadedState(
     offlineEarnings: 0,
   };
 
-  const diffSeconds = Math.max(0, (now - lastSave) / 1000);
+  const diffSeconds = Math.max(0, (now - rawLastSave) / 1000);
   const cappedSeconds = Math.min(diffSeconds, OFFLINE_CAP_SECONDS);
   const perSecond = calcTotalPerSecond(hydrated);
   const offlineEarned = cappedSeconds * perSecond * OFFLINE_RATE_FACTOR;
@@ -179,11 +189,20 @@ export function getGlobalMultiplier(state: GameState): number {
   return getMultiplierBreakdown(state).totalMultiplier;
 }
 
+export function getBusinessManagerMultiplier(
+  state: GameState,
+  businessId: BusinessId
+): number {
+  const st = state.businesses[businessId];
+  if (!st || st.owned <= 0) return 1;
+  return state.managers[businessId] ? MANAGER_INCOME_MULTIPLIER : 1;
+}
+
 export function calcBusinessBasePerSecond(state: GameState, businessId: BusinessId): number {
   const cfg = BUSINESS_MAP[businessId];
   const st = state.businesses[businessId];
   if (!cfg || !st || st.owned <= 0) return 0;
-  return st.owned * cfg.basePS * st.level;
+  return st.owned * cfg.basePS * st.level * getBusinessManagerMultiplier(state, businessId);
 }
 
 export function calcBusinessPerSecond(state: GameState, businessId: BusinessId): number {
@@ -383,6 +402,7 @@ export function performPrestige(
   return {
     gained: preview.gainablePoints,
     state: {
+      saveVersion: CURRENT_SAVE_VERSION,
       money: 0,
       prestigePoints: preview.projectedTotalPoints,
       totalPrestiges: state.totalPrestiges + 1,

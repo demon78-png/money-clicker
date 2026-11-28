@@ -1,0 +1,371 @@
+import {
+  BUSINESSES,
+  CURRENT_SAVE_VERSION,
+  OFFLINE_CAP_SECONDS,
+  OFFLINE_RATE_FACTOR,
+  SAVE_BACKUP_KEY,
+  SAVE_STORAGE_KEY,
+  SUPPORTED_SAVE_VERSIONS,
+  UPGRADES,
+} from './data';
+import { calcTotalPerSecond, createInitialGameState } from './engine';
+import type {
+  BusinessId,
+  BusinessState,
+  GameState,
+  SaveLoadResult,
+  StorageLike,
+  UpgradeId,
+} from './types';
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isValidNonNegNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+function safeOptionalNonNegNumber(value: unknown, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    return fallback;
+  }
+  return value;
+}
+
+export type SaveParseResult =
+  | {
+      ok: true;
+      sourceVersion: number;
+      state: GameState;
+      offlineEarned: number;
+      offlineSeconds: number;
+    }
+  | {
+      ok: false;
+      reason: 'corrupt_json' | 'invalid_shape' | 'unsupported_version' | 'corrupt_fields';
+    };
+
+export function parseAndValidateSave(rawJson: string, now = Date.now()): SaveParseResult {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return { ok: false, reason: 'corrupt_json' };
+  }
+
+  if (!isPlainObject(parsed)) {
+    return { ok: false, reason: 'invalid_shape' };
+  }
+
+  let sourceVersion = 1;
+  if (parsed.saveVersion !== undefined) {
+    if (
+      typeof parsed.saveVersion !== 'number' ||
+      !Number.isInteger(parsed.saveVersion) ||
+      !SUPPORTED_SAVE_VERSIONS.includes(parsed.saveVersion)
+    ) {
+      return { ok: false, reason: 'unsupported_version' };
+    }
+    sourceVersion = parsed.saveVersion;
+  } else {
+    const hasCoreSignature =
+      'money' in parsed ||
+      'businesses' in parsed ||
+      'prestigePoints' in parsed ||
+      'lifetimeEarned' in parsed;
+    if (!hasCoreSignature) {
+      return { ok: false, reason: 'invalid_shape' };
+    }
+  }
+
+  if (parsed.money !== undefined && !isValidNonNegNumber(parsed.money)) {
+    return { ok: false, reason: 'corrupt_fields' };
+  }
+  if (parsed.prestigePoints !== undefined && !isValidNonNegNumber(parsed.prestigePoints)) {
+    return { ok: false, reason: 'corrupt_fields' };
+  }
+  if (parsed.businesses !== undefined && !isPlainObject(parsed.businesses)) {
+    return { ok: false, reason: 'corrupt_fields' };
+  }
+  if (parsed.upgrades !== undefined && !isPlainObject(parsed.upgrades)) {
+    return { ok: false, reason: 'corrupt_fields' };
+  }
+  if (parsed.managers !== undefined && !isPlainObject(parsed.managers)) {
+    return { ok: false, reason: 'corrupt_fields' };
+  }
+
+  const businesses = {} as Record<BusinessId, BusinessState>;
+  const rawBiz = isPlainObject(parsed.businesses) ? parsed.businesses : {};
+
+  for (const b of BUSINESSES) {
+    const entry = rawBiz[b.id];
+    if (entry !== undefined) {
+      if (!isPlainObject(entry)) {
+        return { ok: false, reason: 'corrupt_fields' };
+      }
+      if (entry.owned !== undefined && !isValidNonNegNumber(entry.owned)) {
+        return { ok: false, reason: 'corrupt_fields' };
+      }
+      const owned = Math.floor(safeOptionalNonNegNumber(entry.owned, 0));
+      businesses[b.id] = {
+        owned,
+        level: 1 + Math.floor(owned / 10),
+      };
+    } else {
+      businesses[b.id] = { owned: 0, level: 1 };
+    }
+  }
+
+  const upgrades = {} as Record<UpgradeId, boolean>;
+  const rawUpg = isPlainObject(parsed.upgrades) ? parsed.upgrades : {};
+  for (const u of UPGRADES) {
+    upgrades[u.id] = rawUpg[u.id] === true;
+  }
+
+  const managers = {} as Record<BusinessId, boolean>;
+  const rawMgr = isPlainObject(parsed.managers) ? parsed.managers : {};
+  for (const b of BUSINESSES) {
+    managers[b.id] = businesses[b.id].owned > 0 && rawMgr[b.id] === true;
+  }
+
+  const money = safeOptionalNonNegNumber(parsed.money, 0);
+  const prestigePoints = Math.floor(safeOptionalNonNegNumber(parsed.prestigePoints, 0));
+  const totalPrestiges = Math.floor(safeOptionalNonNegNumber(parsed.totalPrestiges, 0));
+  const lifetimeEarned = safeOptionalNonNegNumber(parsed.lifetimeEarned, money);
+  const lifetimeAllTimeEarned = Math.max(
+    lifetimeEarned,
+    safeOptionalNonNegNumber(parsed.lifetimeAllTimeEarned, lifetimeEarned)
+  );
+  const totalClicks = Math.floor(safeOptionalNonNegNumber(parsed.totalClicks, 0));
+  const playTimeSeconds = safeOptionalNonNegNumber(parsed.playTimeSeconds, 0);
+
+  // Guard against missing, invalid, negative, or future timestamps
+  const validLastSave =
+    typeof parsed.lastSave === 'number' &&
+    Number.isFinite(parsed.lastSave) &&
+    parsed.lastSave >= 0 &&
+    parsed.lastSave <= now
+      ? parsed.lastSave
+      : now;
+
+  const baseState: GameState = {
+    saveVersion: CURRENT_SAVE_VERSION,
+    money,
+    prestigePoints,
+    totalPrestiges,
+    lifetimeEarned,
+    lifetimeAllTimeEarned,
+    totalClicks,
+    playTimeSeconds,
+    lastSave: now,
+    businesses,
+    upgrades,
+    managers,
+    offlineEarnings: 0,
+  };
+
+  const diffSeconds = Math.max(0, (now - validLastSave) / 1000);
+  const cappedSeconds = Math.min(diffSeconds, OFFLINE_CAP_SECONDS);
+  const perSecond = calcTotalPerSecond(baseState);
+  const offlineEarned = cappedSeconds * perSecond * OFFLINE_RATE_FACTOR;
+
+  if (offlineEarned > 0) {
+    baseState.money += offlineEarned;
+    baseState.lifetimeEarned += offlineEarned;
+    baseState.lifetimeAllTimeEarned += offlineEarned;
+    baseState.offlineEarnings = offlineEarned;
+  }
+
+  return {
+    ok: true,
+    sourceVersion,
+    state: baseState,
+    offlineEarned,
+    offlineSeconds: offlineEarned > 0 ? cappedSeconds : 0,
+  };
+}
+
+export function serializeSave(state: GameState, now = Date.now()): string {
+  const payload: GameState = {
+    ...state,
+    saveVersion: CURRENT_SAVE_VERSION,
+    lastSave: now,
+  };
+  return JSON.stringify(payload);
+}
+
+export function saveGameToStorage(
+  storage: StorageLike,
+  state: GameState,
+  now = Date.now()
+): boolean {
+  try {
+    const serialized = serializeSave(state, now);
+    const existing = storage.getItem(SAVE_STORAGE_KEY);
+    if (existing) {
+      const checkExisting = parseAndValidateSave(existing, now);
+      if (checkExisting.ok) {
+        storage.setItem(SAVE_BACKUP_KEY, existing);
+      }
+    }
+    storage.setItem(SAVE_STORAGE_KEY, serialized);
+    if (!storage.getItem(SAVE_BACKUP_KEY)) {
+      storage.setItem(SAVE_BACKUP_KEY, serialized);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function resetGameStorage(storage: StorageLike): void {
+  try {
+    storage.removeItem(SAVE_STORAGE_KEY);
+    storage.removeItem(SAVE_BACKUP_KEY);
+  } catch {
+    // Ignore storage removal errors
+  }
+}
+
+export function loadSaveFromStorage(
+  storage: StorageLike,
+  now = Date.now(),
+  options?: { onBeforeMigrateWrite?: (migrated: GameState) => GameState }
+): SaveLoadResult {
+  let rawPrimary: string | null = null;
+  let rawBackup: string | null = null;
+
+  try {
+    rawPrimary = storage.getItem(SAVE_STORAGE_KEY);
+    rawBackup = storage.getItem(SAVE_BACKUP_KEY);
+  } catch {
+    return {
+      state: createInitialGameState(now),
+      status: 'corrupted',
+      message: 'Unable to access local storage. Auto-save is paused to protect existing data.',
+      offlineEarned: 0,
+      offlineSeconds: 0,
+      allowAutoPersist: false,
+    };
+  }
+
+  if (!rawPrimary) {
+    if (rawBackup) {
+      const backupParsed = parseAndValidateSave(rawBackup, now);
+      if (backupParsed.ok) {
+        const serialized = serializeSave(backupParsed.state, now);
+        try {
+          storage.setItem(SAVE_STORAGE_KEY, serialized);
+        } catch {
+          // Proceed in memory even if write fails
+        }
+        return {
+          state: backupParsed.state,
+          status: 'recovered_from_backup',
+          message: 'Primary save was missing. Progress was recovered from your backup save.',
+          offlineEarned: backupParsed.offlineEarned,
+          offlineSeconds: backupParsed.offlineSeconds,
+          allowAutoPersist: true,
+        };
+      }
+    }
+
+    return {
+      state: createInitialGameState(now),
+      status: 'fresh',
+      message: null,
+      offlineEarned: 0,
+      offlineSeconds: 0,
+      allowAutoPersist: true,
+    };
+  }
+
+  const parsedPrimary = parseAndValidateSave(rawPrimary, now);
+
+  if (parsedPrimary.ok) {
+    let finalState = parsedPrimary.state;
+
+    if (parsedPrimary.sourceVersion < CURRENT_SAVE_VERSION) {
+      // Preserve pre-migration save in backup BEFORE writing migrated state
+      try {
+        storage.setItem(SAVE_BACKUP_KEY, rawPrimary);
+        if (options?.onBeforeMigrateWrite) {
+          finalState = options.onBeforeMigrateWrite(finalState);
+        }
+        storage.setItem(SAVE_STORAGE_KEY, serializeSave(finalState, now));
+      } catch {
+        return {
+          state: createInitialGameState(now),
+          status: 'corrupted',
+          message:
+            'Save migration failed. Your original save has been preserved untouched and auto-save is paused.',
+          offlineEarned: 0,
+          offlineSeconds: 0,
+          allowAutoPersist: false,
+        };
+      }
+
+      return {
+        state: finalState,
+        status: 'migrated',
+        message: 'Legacy save migrated safely to the latest save format.',
+        offlineEarned: parsedPrimary.offlineEarned,
+        offlineSeconds: parsedPrimary.offlineSeconds,
+        allowAutoPersist: true,
+      };
+    }
+
+    // Current version: immediately persist updated timestamp & offline earnings to prevent duplicate claims
+    try {
+      const serialized = serializeSave(finalState, now);
+      storage.setItem(SAVE_STORAGE_KEY, serialized);
+      if (!rawBackup) {
+        storage.setItem(SAVE_BACKUP_KEY, serialized);
+      }
+    } catch {
+      // Non-fatal if storage quota fails on timestamp refresh
+    }
+
+    return {
+      state: finalState,
+      status: 'loaded',
+      message: null,
+      offlineEarned: parsedPrimary.offlineEarned,
+      offlineSeconds: parsedPrimary.offlineSeconds,
+      allowAutoPersist: true,
+    };
+  }
+
+  // Primary save failed validation or has unsupported version.
+  // NEVER overwrite SAVE_STORAGE_KEY with a fresh game.
+  if (rawBackup) {
+    const parsedBackup = parseAndValidateSave(rawBackup, now);
+    if (parsedBackup.ok) {
+      try {
+        storage.setItem(SAVE_STORAGE_KEY, serializeSave(parsedBackup.state, now));
+      } catch {
+        // Ignore write failure
+      }
+      return {
+        state: parsedBackup.state,
+        status: 'recovered_from_backup',
+        message:
+          'Primary save data was corrupted or unsupported. Progress was recovered from your backup.',
+        offlineEarned: parsedBackup.offlineEarned,
+        offlineSeconds: parsedBackup.offlineSeconds,
+        allowAutoPersist: true,
+      };
+    }
+  }
+
+  return {
+    state: createInitialGameState(now),
+    status: 'corrupted',
+    message:
+      'Existing save data is corrupted or uses an unsupported version. Auto-save is paused to avoid overwriting your data.',
+    offlineEarned: 0,
+    offlineSeconds: 0,
+    allowAutoPersist: false,
+  };
+}

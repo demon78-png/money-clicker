@@ -6,6 +6,7 @@ import {
   buyBusiness,
   buyUpgrade,
   calcBusinessCost,
+  calcBusinessPerSecond,
   calcClickValue,
   calcMaxAffordableQuantity,
   calcTotalPerSecond,
@@ -100,18 +101,38 @@ test('upgrades unlock chain and multipliers apply correctly', () => {
   assert.equal(calcClickValue(state), 8);
 });
 
-test('manager toggle requires at least 1 owned business', () => {
+test('manager system boosts only target business income, disables cleanly, and never stacks twice', () => {
   let state = createInitialGameState(1000);
   assert.equal(toggleManager(state, 'lemonade'), null);
 
-  state = { ...state, money: 15, lifetimeEarned: 15 };
-  state = buyBusiness(state, 'lemonade', 1)!.state;
+  state = { ...state, money: 1000, lifetimeEarned: 1000 };
+  state = buyBusiness(state, 'lemonade', 1)!.state; // 0.1/s
+  state = buyBusiness(state, 'newsstand', 1)!.state; // 1.0/s
+  assert.ok(Math.abs(calcTotalPerSecond(state) - 1.1) < 1e-9);
+
+  // Enable manager on lemonade (+25% -> 0.125/s), newsstand unaffected (still 1.0/s)
   const hired = toggleManager(state, 'lemonade');
   assert.ok(hired);
   assert.equal(hired.managers.lemonade, true);
-  const rehired = toggleManager(hired, 'lemonade');
-  assert.ok(rehired);
-  assert.equal(rehired.managers.lemonade, false);
+  assert.equal(hired.managers.newsstand, false);
+
+  const lemonadeRate = calcBusinessPerSecond(hired, 'lemonade');
+  const newsstandRate = calcBusinessPerSecond(hired, 'newsstand');
+  assert.ok(Math.abs(lemonadeRate - 0.125) < 1e-9);
+  assert.ok(Math.abs(newsstandRate - 1.0) < 1e-9);
+  assert.ok(Math.abs(calcTotalPerSecond(hired) - 1.125) < 1e-9);
+
+  // Repeated income calculations must never stack the bonus repeatedly
+  assert.equal(calcBusinessPerSecond(hired, 'lemonade'), lemonadeRate);
+  assert.equal(calcBusinessPerSecond(hired, 'lemonade'), lemonadeRate);
+  assert.equal(calcTotalPerSecond(hired), calcTotalPerSecond(hired));
+
+  // Disabling manager removes the +25% bonus cleanly
+  const disabled = toggleManager(hired, 'lemonade');
+  assert.ok(disabled);
+  assert.equal(disabled.managers.lemonade, false);
+  assert.ok(Math.abs(calcBusinessPerSecond(disabled, 'lemonade') - 0.1) < 1e-9);
+  assert.ok(Math.abs(calcTotalPerSecond(disabled) - 1.1) < 1e-9);
 });
 
 test('tickGame accrues income over dt and clamps extreme spikes', () => {

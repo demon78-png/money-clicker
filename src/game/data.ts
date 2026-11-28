@@ -1,7 +1,12 @@
 import type { BusinessConfig, BusinessId, GameState, UpgradeConfig, UpgradeId } from './types';
 
 export const SAVE_STORAGE_KEY = 'bizempire_v1';
+export const SAVE_BACKUP_KEY = 'bizempire_v1_backup';
+export const CURRENT_SAVE_VERSION = 2;
+export const SUPPORTED_SAVE_VERSIONS: readonly number[] = [1, 2];
 export const COST_GROWTH_RATE = 1.15;
+export const MANAGER_INCOME_MULTIPLIER = 1.25;
+export const MANAGER_BONUS_PERCENT = 25;
 export const OFFLINE_CAP_SECONDS = 8 * 3600;
 export const OFFLINE_RATE_FACTOR = 0.5;
 export const PRESTIGE_DIVISOR = 1e12;

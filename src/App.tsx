@@ -7,7 +7,7 @@ import { SidebarNav } from './components/SidebarNav';
 import { StatsPanel } from './components/StatsPanel';
 import { TopHud } from './components/TopHud';
 import { UpgradesPanel } from './components/UpgradesPanel';
-import { BUSINESSES, BUSINESS_MAP, SAVE_STORAGE_KEY, UPGRADES, UPGRADE_MAP } from './game/data';
+import { BUSINESSES, BUSINESS_MAP, UPGRADES, UPGRADE_MAP } from './game/data';
 import {
   applyClick,
   buyBusiness,
@@ -20,35 +20,43 @@ import {
   isUpgradeUnlocked,
   performPrestige,
   previewPrestige,
-  sanitizeLoadedState,
   tickGame,
   toggleManager,
 } from './game/engine';
 import { soundEngine } from './game/sound';
-import type { BusinessId, GameState, NavTab, UpgradeId } from './game/types';
+import { loadSaveFromStorage, resetGameStorage, saveGameToStorage } from './game/storage';
+import type { BusinessId, GameState, NavTab, SaveLoadStatus, UpgradeId } from './game/types';
 
 function loadInitialEmpire(): {
   state: GameState;
   offlineBanner: { earned: number; seconds: number } | null;
+  saveStatusBanner: { status: SaveLoadStatus; message: string } | null;
+  allowAutoPersist: boolean;
 } {
   if (typeof window === 'undefined') {
-    return { state: createInitialGameState(), offlineBanner: null };
-  }
-  try {
-    const raw = window.localStorage.getItem(SAVE_STORAGE_KEY);
-    if (!raw) {
-      return { state: createInitialGameState(), offlineBanner: null };
-    }
-    const parsed = JSON.parse(raw);
-    const { state, offlineEarned, offlineSeconds } = sanitizeLoadedState(parsed, Date.now());
     return {
-      state,
-      offlineBanner:
-        offlineEarned >= 0.01 ? { earned: offlineEarned, seconds: offlineSeconds } : null,
+      state: createInitialGameState(),
+      offlineBanner: null,
+      saveStatusBanner: null,
+      allowAutoPersist: true,
     };
-  } catch {
-    return { state: createInitialGameState(), offlineBanner: null };
   }
+  const result = loadSaveFromStorage(window.localStorage, Date.now());
+  return {
+    state: result.state,
+    offlineBanner:
+      result.offlineEarned >= 0.01
+        ? { earned: result.offlineEarned, seconds: result.offlineSeconds }
+        : null,
+    saveStatusBanner:
+      result.message &&
+      (result.status === 'recovered_from_backup' ||
+        result.status === 'corrupted' ||
+        result.status === 'migrated')
+        ? { status: result.status, message: result.message }
+        : null,
+    allowAutoPersist: result.allowAutoPersist,
+  };
 }
 
 export default function App() {
@@ -61,6 +69,13 @@ export default function App() {
   const [offlineBanner, setOfflineBanner] = useState<{ earned: number; seconds: number } | null>(
     initialRef.current.offlineBanner
   );
+  const [saveStatusBanner, setSaveStatusBanner] = useState<{
+    status: SaveLoadStatus;
+    message: string;
+  } | null>(initialRef.current.saveStatusBanner);
+  const [allowAutoPersist, setAllowAutoPersist] = useState<boolean>(
+    initialRef.current.allowAutoPersist
+  );
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [prestigeOpen, setPrestigeOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
@@ -71,6 +86,8 @@ export default function App() {
   const particleRef = useRef<ParticleCanvasHandle | null>(null);
   const latestStateRef = useRef<GameState>(gameState);
   latestStateRef.current = gameState;
+  const allowAutoPersistRef = useRef<boolean>(allowAutoPersist);
+  allowAutoPersistRef.current = allowAutoPersist;
 
   const toastTimerRef = useRef<number | null>(null);
   const saveTimerRef = useRef<number | null>(null);
@@ -84,18 +101,25 @@ export default function App() {
   }, []);
 
   const persistState = useCallback(
-    (stateToSave: GameState, notify = false) => {
-      try {
-        const snapshot: GameState = { ...stateToSave, lastSave: Date.now() };
-        window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(snapshot));
+    (stateToSave: GameState, notify = false, forceManual = false) => {
+      if (!forceManual && !allowAutoPersistRef.current) {
+        return;
+      }
+      const ok = saveGameToStorage(window.localStorage, stateToSave, Date.now());
+      if (ok) {
+        if (forceManual && !allowAutoPersistRef.current) {
+          allowAutoPersistRef.current = true;
+          setAllowAutoPersist(true);
+          setSaveStatusBanner(null);
+        }
         if (notify) {
           setSavedNotice(true);
           if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
           saveTimerRef.current = window.setTimeout(() => setSavedNotice(false), 1600);
           showToast('Empire progress saved');
         }
-      } catch {
-        if (notify) showToast('Unable to save to local storage');
+      } else if (notify) {
+        showToast('Unable to save to local storage');
       }
     },
     [showToast]
@@ -200,7 +224,7 @@ export default function App() {
     setGameState(res.state);
     setPrestigeOpen(false);
     setOfflineBanner(null);
-    persistState(res.state, false);
+    persistState(res.state, false, true);
     soundEngine.playPrestige();
     particleRef.current?.spawnBurst(undefined, undefined, 26, '#FBBF24');
     showToast(`Prestiged! Gained +${res.gained} Prestige Points`);
@@ -208,11 +232,10 @@ export default function App() {
 
   const handleConfirmReset = useCallback(() => {
     const fresh = createInitialGameState(Date.now());
-    try {
-      window.localStorage.removeItem(SAVE_STORAGE_KEY);
-    } catch {
-      // ignore storage errors
-    }
+    resetGameStorage(window.localStorage);
+    allowAutoPersistRef.current = true;
+    setAllowAutoPersist(true);
+    setSaveStatusBanner(null);
     setGameState(fresh);
     setOfflineBanner(null);
     setResetOpen(false);
@@ -267,7 +290,7 @@ export default function App() {
         savedNotice={savedNotice}
         onToggleMute={handleToggleMute}
         onOpenPrestige={() => setPrestigeOpen(true)}
-        onSave={() => persistState(gameState, true)}
+        onSave={() => persistState(gameState, true, true)}
         onOpenReset={() => setResetOpen(true)}
       />
 
@@ -282,6 +305,29 @@ export default function App() {
         />
 
         <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 space-y-8">
+          {saveStatusBanner && (
+            <div
+              role="alert"
+              data-testid="save-recovery-banner"
+              className={`flex items-center justify-between gap-4 px-4 py-3 rounded-xl border text-sm ${
+                saveStatusBanner.status === 'corrupted'
+                  ? 'bg-rose-950/70 border-rose-500/45 text-rose-100'
+                  : saveStatusBanner.status === 'recovered_from_backup'
+                  ? 'bg-amber-950/60 border-amber-500/45 text-amber-100'
+                  : 'bg-emerald-950/50 border-emerald-500/40 text-emerald-100'
+              }`}
+            >
+              <span>{saveStatusBanner.message}</span>
+              <button
+                type="button"
+                onClick={() => setSaveStatusBanner(null)}
+                className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-900/70 hover:bg-slate-800 text-slate-200 shrink-0 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           {activeTab === 'dashboard' && (
             <>
               <EmpireHero
