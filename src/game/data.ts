@@ -2,6 +2,7 @@ import type { BusinessConfig, BusinessId, GameState, UpgradeConfig, UpgradeId } 
 
 export const SAVE_STORAGE_KEY = 'bizempire_v1';
 export const SAVE_BACKUP_KEY = 'bizempire_v1_backup';
+export const SAVE_OFFLINE_CHECKPOINT_KEY = 'bizempire_v1_offline_checkpoint';
 export const CURRENT_SAVE_VERSION = 2;
 export const SUPPORTED_SAVE_VERSIONS: readonly number[] = [1, 2];
 export const COST_GROWTH_RATE = 1.15;

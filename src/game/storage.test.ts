@@ -5,10 +5,11 @@ import {
   OFFLINE_CAP_SECONDS,
   OFFLINE_RATE_FACTOR,
   SAVE_BACKUP_KEY,
+  SAVE_OFFLINE_CHECKPOINT_KEY,
   SAVE_STORAGE_KEY,
 } from './data';
 import { buyBusiness, calcBusinessPerSecond, createInitialGameState, toggleManager } from './engine';
-import { loadSaveFromStorage, saveGameToStorage } from './storage';
+import { loadSaveFromStorage, resetGameStorage, saveGameToStorage } from './storage';
 import type { StorageLike } from './types';
 
 function createMemoryStorage(initial: Record<string, string> = {}): StorageLike {
@@ -160,7 +161,7 @@ test('6. handles missing optional properties safely without losing progress', ()
   assert.equal(loaded.state.managers.carwash, false);
 });
 
-test('8. newly created save can be saved and loaded back identically', () => {
+test('8. newly created save can be saved, loaded back, and reset cleanly', () => {
   const storage = createMemoryStorage();
   const initial = loadSaveFromStorage(storage, 1000);
   assert.equal(initial.status, 'fresh');
@@ -173,42 +174,164 @@ test('8. newly created save can be saved and loaded back identically', () => {
   assert.equal(loaded.status, 'loaded');
   assert.equal(loaded.state.totalClicks, 50);
   assert.equal(loaded.state.businesses.lemonade.owned, 2);
+  assert.equal(storage.getItem(SAVE_OFFLINE_CHECKPOINT_KEY), '2000');
+
+  resetGameStorage(storage);
+  assert.equal(storage.getItem(SAVE_STORAGE_KEY), null);
+  assert.equal(storage.getItem(SAVE_BACKUP_KEY), null);
+  assert.equal(storage.getItem(SAVE_OFFLINE_CHECKPOINT_KEY), null);
 });
 
-test('offline earnings respect 8h cap, 50% factor, invalid/future timestamps, and never duplicate on reload', () => {
+test('offline 1: awards normal offline earnings at 50% rate and respects 8h cap', () => {
+  const storage = createMemoryStorage();
+  let state = createInitialGameState(0);
+  state = { ...state, money: 100, lifetimeEarned: 100 };
+  state = buyBusiness(state, 'newsstand', 1)!.state; // $1/s, remaining money = $0
+  saveGameToStorage(storage, state, 0);
+
+  // 2 hours elapsed -> 7200s * $1/s * 0.5 = $3,600
+  const twoHoursMs = 2 * 3600 * 1000;
+  const twoHourLoad = loadSaveFromStorage(storage, twoHoursMs);
+  assert.equal(twoHourLoad.offlineSeconds, 7200);
+  assert.equal(twoHourLoad.offlineEarned, 3600);
+  assert.equal(twoHourLoad.state.money, 3600);
+  assert.equal(twoHourLoad.state.lastSave, twoHoursMs);
+
+  // Immediately persisted with updated timestamp and offline checkpoint
+  const persisted = JSON.parse(storage.getItem(SAVE_STORAGE_KEY)!);
+  assert.equal(persisted.lastSave, twoHoursMs);
+  assert.equal(persisted.money, 3600);
+  assert.equal(storage.getItem(SAVE_OFFLINE_CHECKPOINT_KEY), String(twoHoursMs));
+
+  // Separate save left untouched for 10 hours -> capped at 8h (28,800s * $1/s * 0.5 = $14,400)
+  const capStorage = createMemoryStorage();
+  saveGameToStorage(capStorage, state, 0);
+  const tenHoursMs = 10 * 3600 * 1000;
+  const capLoad = loadSaveFromStorage(capStorage, tenHoursMs);
+  assert.equal(capLoad.offlineSeconds, OFFLINE_CAP_SECONDS);
+  assert.equal(capLoad.offlineEarned, OFFLINE_CAP_SECONDS * 1 * OFFLINE_RATE_FACTOR);
+});
+
+test('offline 2 & 4: reloading immediately and repeated consecutive reloads award 0 duplicate offline earnings', () => {
   const storage = createMemoryStorage();
   let state = createInitialGameState(0);
   state = { ...state, money: 100, lifetimeEarned: 100 };
   state = buyBusiness(state, 'newsstand', 1)!.state; // $1/s
   saveGameToStorage(storage, state, 0);
 
-  // Elapsed 10 hours -> capped at 8h * $1/s * 0.5 = $14,400
-  const tenHoursMs = 10 * 3600 * 1000;
-  const firstLoad = loadSaveFromStorage(storage, tenHoursMs);
-  assert.equal(firstLoad.offlineSeconds, OFFLINE_CAP_SECONDS);
-  const expectedOffline = OFFLINE_CAP_SECONDS * 1 * OFFLINE_RATE_FACTOR;
-  assert.equal(firstLoad.offlineEarned, expectedOffline);
-  assert.equal(firstLoad.state.money, expectedOffline);
-  assert.equal(firstLoad.state.lastSave, tenHoursMs);
+  const oneHourMs = 3600 * 1000;
+  const firstLoad = loadSaveFromStorage(storage, oneHourMs);
+  assert.equal(firstLoad.offlineEarned, 1800);
+  assert.equal(firstLoad.state.money, 1800);
 
-  // Immediately persisted to storage with updated timestamp
-  const persisted = JSON.parse(storage.getItem(SAVE_STORAGE_KEY)!);
-  assert.equal(persisted.lastSave, tenHoursMs);
-  assert.equal(persisted.money, expectedOffline);
+  // Immediate reload + 3 rapid consecutive reloads
+  for (let i = 0; i < 4; i++) {
+    const reload = loadSaveFromStorage(storage, oneHourMs);
+    assert.equal(reload.offlineEarned, 0);
+    assert.equal(reload.offlineSeconds, 0);
+    assert.equal(reload.state.money, 1800);
+  }
+});
 
-  // Reloading immediately at same timestamp or 1ms later does NOT reward offline period again
-  const secondLoad = loadSaveFromStorage(storage, tenHoursMs);
-  assert.equal(secondLoad.offlineEarned, 0);
-  assert.equal(secondLoad.state.money, expectedOffline);
-
-  // Future timestamp does not grant negative or unreasonable reward
-  const futureSave = createInitialGameState(tenHoursMs + 999999);
-  futureSave.businesses.newsstand = { owned: 10, level: 2 };
-  const futureStorage = createMemoryStorage({
-    [SAVE_STORAGE_KEY]: JSON.stringify(futureSave),
+test('offline 3: recovering from a stale backup save never replays an already-claimed offline period', () => {
+  // Simulate legacy v1 save at t=0 migrated at t=3600s (so backup retains pre-migration lastSave=0)
+  let initialState = createInitialGameState(0);
+  initialState = { ...initialState, money: 100, lifetimeEarned: 100 };
+  initialState = buyBusiness(initialState, 'newsstand', 1)!.state; // $1/s
+  const legacyV1AtZero = JSON.stringify({
+    money: initialState.money,
+    prestigePoints: 0,
+    lifetimeEarned: initialState.lifetimeEarned,
+    lastSave: 0,
+    businesses: initialState.businesses,
+    upgrades: initialState.upgrades,
+    managers: initialState.managers,
   });
-  const futureLoad = loadSaveFromStorage(futureStorage, tenHoursMs);
-  assert.equal(futureLoad.offlineEarned, 0);
-  assert.equal(futureLoad.offlineSeconds, 0);
-  assert.equal(futureLoad.state.money, 0);
+
+  const storage = createMemoryStorage({
+    [SAVE_STORAGE_KEY]: legacyV1AtZero,
+  });
+
+  // First load at t=3600s claims 1h offline ($1,800) and keeps pre-migration save (lastSave=0) in backup
+  const oneHourMs = 3600 * 1000;
+  const migrated = loadSaveFromStorage(storage, oneHourMs);
+  assert.equal(migrated.status, 'migrated');
+  assert.equal(migrated.offlineEarned, 1800);
+
+  // Primary save subsequently becomes corrupted at t=3600s; backup still has lastSave=0
+  storage.setItem(SAVE_STORAGE_KEY, '{corrupted-primary-json');
+  const recoveredAtSameTime = loadSaveFromStorage(storage, oneHourMs);
+  assert.equal(recoveredAtSameTime.status, 'recovered_from_backup');
+  assert.equal(recoveredAtSameTime.offlineEarned, 0);
+  assert.equal(recoveredAtSameTime.offlineSeconds, 0);
+  assert.equal(recoveredAtSameTime.state.money, 0);
+
+  // Even if backup recovers 100s later (t=3700s), ONLY the un-claimed [3600s, 3700s] window is awarded
+  storage.setItem(SAVE_BACKUP_KEY, legacyV1AtZero);
+  storage.setItem(SAVE_STORAGE_KEY, '{corrupted-primary-again');
+  const recoveredLater = loadSaveFromStorage(storage, oneHourMs + 100_000);
+  assert.equal(recoveredLater.status, 'recovered_from_backup');
+  assert.equal(recoveredLater.offlineSeconds, 100);
+  assert.equal(recoveredLater.offlineEarned, 50); // 100s * $1/s * 0.5
+});
+
+test('offline 5 & 6: handles missing, invalid, negative, and future timestamps safely with 0 offline reward', () => {
+  let base = createInitialGameState(0);
+  base = { ...base, money: 250, lifetimeEarned: 250 };
+  base = buyBusiness(base, 'newsstand', 2)!.state;
+
+  const invalidTimestamps: unknown[] = ['not-a-number', null, undefined, -5000];
+  for (const badTs of invalidTimestamps) {
+    const payload = { ...base, lastSave: badTs };
+    const storage = createMemoryStorage({
+      [SAVE_STORAGE_KEY]: JSON.stringify(payload),
+    });
+    const res = loadSaveFromStorage(storage, 50_000);
+    assert.equal(res.status, 'loaded');
+    assert.equal(res.offlineEarned, 0);
+    assert.equal(res.offlineSeconds, 0);
+    assert.equal(res.state.lastSave, 50_000);
+    assert.equal(res.state.businesses.newsstand.owned, 2);
+  }
+
+  // Future timestamp
+  const futurePayload = { ...base, lastSave: 9_999_999 };
+  const futureStorage = createMemoryStorage({
+    [SAVE_STORAGE_KEY]: JSON.stringify(futurePayload),
+  });
+  const futureRes = loadSaveFromStorage(futureStorage, 50_000);
+  assert.equal(futureRes.status, 'loaded');
+  assert.equal(futureRes.offlineEarned, 0);
+  assert.equal(futureRes.offlineSeconds, 0);
+  assert.equal(futureRes.state.lastSave, 50_000);
+});
+
+test('offline 7 & 8: recovers from valid backup when primary corrupted, and pauses auto-persist when both corrupted', () => {
+  let valid = createInitialGameState(0);
+  valid = { ...valid, money: 500, lifetimeEarned: 500 };
+  valid = buyBusiness(valid, 'newsstand', 1)!.state; // $1/s, money=$400
+
+  // 7: Corrupted primary + valid backup
+  const validBackupStorage = createMemoryStorage({
+    [SAVE_STORAGE_KEY]: '{broken',
+    [SAVE_BACKUP_KEY]: JSON.stringify(valid),
+  });
+  const recovered = loadSaveFromStorage(validBackupStorage, 200_000); // 200s elapsed
+  assert.equal(recovered.status, 'recovered_from_backup');
+  assert.equal(recovered.allowAutoPersist, true);
+  assert.equal(recovered.offlineSeconds, 200);
+  assert.equal(recovered.offlineEarned, 100);
+  assert.equal(recovered.state.money, 500);
+
+  // 8: Both primary and backup corrupted
+  const bothCorruptStorage = createMemoryStorage({
+    [SAVE_STORAGE_KEY]: '{broken-primary',
+    [SAVE_BACKUP_KEY]: '{"money": -100, "saveVersion": 2}',
+  });
+  const failed = loadSaveFromStorage(bothCorruptStorage, 200_000);
+  assert.equal(failed.status, 'corrupted');
+  assert.equal(failed.allowAutoPersist, false);
+  assert.equal(failed.offlineEarned, 0);
+  assert.ok(failed.message);
+  assert.equal(bothCorruptStorage.getItem(SAVE_STORAGE_KEY), '{broken-primary');
 });

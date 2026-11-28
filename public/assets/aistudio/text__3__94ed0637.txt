@@ -1,0 +1,193 @@
+BUSINESS EMPIRE — FINAL BUG FIX, TESTING & VERIFICATION PROMPT
+
+You are a senior game developer, software engineer, and QA specialist. Your task is to inspect and finish fixing my existing Business Empire game.
+
+This is an existing project. Do not rebuild it from scratch, replace its architecture unnecessarily, or remove working features.
+
+1. Main objective
+
+Complete the remaining Milestone 1 fixes, verify the existing fixes, and make the project reliable on desktop and mobile.
+
+Work directly with the existing source code. Inspect the latest repository state and preserve all existing progress, features, design, and functionality.
+
+2. Fix the offline earnings duplication bug
+
+This is a high-priority issue.
+
+Inspect the offline earnings and save recovery systems.
+
+Required behavior:
+
+- Offline earnings must only be awarded once for each offline period.
+- Update and persist the offline reward timestamp immediately when a reward is processed.
+- Reloading the game must never award the same offline earnings again.
+- Recovering a backup save must not accidentally replay an already-claimed offline period.
+- Validate timestamps before calculating offline rewards.
+- Handle missing, invalid, future, and corrupted timestamps safely.
+- Keep the existing offline earnings cap and earning multiplier unless a genuine bug requires changing them.
+
+Add automated tests for:
+
+1. Normal offline earnings.
+2. Reloading immediately after claiming offline earnings.
+3. Recovering from a backup save.
+4. Repeated reloads.
+5. Invalid timestamps.
+6. Future timestamps.
+7. Corrupted primary save with a valid backup.
+8. Both primary and backup saves being corrupted.
+
+The same offline period must never be rewarded twice, including after backup recovery.
+
+3. Verify the save system
+
+Inspect the versioned save system, migration logic, and backup system.
+
+Ensure:
+
+- Existing player saves remain compatible.
+- Legacy saves migrate correctly.
+- Invalid data is validated before loading.
+- Corrupted saves do not silently overwrite valid player progress.
+- A backup is created safely before replacing a valid save.
+- Recovery produces a clear and understandable result.
+- Save operations do not accidentally reset money, businesses, upgrades, employees, research, or progression.
+
+Add tests for save creation, loading, migration, validation, backup creation, and recovery.
+
+4. Verify business managers
+
+Check that managers genuinely affect business income.
+
+Requirements:
+
+- Managers must be assigned to the correct business.
+- Manager bonuses must appear in actual income calculations.
+- Manager bonuses must update correctly when hired, assigned, removed, or upgraded.
+- Managers must not produce duplicate bonuses.
+- UI values must accurately reflect the real calculations.
+
+Add tests for manager income calculations and assignments.
+
+5. Verify the CI workflow
+
+Inspect:
+
+- ".github/workflows/ci.yml"
+- "package.json"
+- The repository's actual lockfile.
+- The configured package manager.
+- All available scripts.
+
+Do not assume a lockfile exists. Inspect the repository first.
+
+Use the correct package manager consistently.
+
+The CI workflow must:
+
+1. Check out the repository.
+2. Install the correct runtime and package manager.
+3. Install dependencies using the appropriate lockfile.
+4. Run all automated tests.
+5. Run TypeScript checks.
+6. Run the production build.
+
+If the repository uses Bun and has a committed "bun.lock", use "bun install --frozen-lockfile".
+
+If no lockfile exists, resolve that properly and commit a valid lockfile rather than pretending a frozen installation works.
+
+Do not use npm if it causes the previously reported esbuild peer dependency conflict.
+
+Verify that every command exists in "package.json" before adding it to CI.
+
+6. Test the complete game
+
+Run all available checks:
+
+- Unit tests.
+- Save-system tests.
+- Offline earnings tests.
+- Manager tests.
+- TypeScript checks.
+- Production build.
+
+Fix any errors found.
+
+Do not report a test as successful unless it has actually completed successfully.
+
+If a test cannot be executed in your environment, clearly identify it as unverified.
+
+7. Protect existing features
+
+Do not remove or break:
+
+- Businesses.
+- Employees and managers.
+- Finance systems.
+- Upgrades.
+- Research.
+- Global progression.
+- Competitors.
+- Multiplayer.
+- Prestige.
+- Offline earnings.
+- Statistics.
+- Existing UI and animations.
+- Mobile and desktop support.
+
+Avoid unnecessary redesigns or unrelated feature additions.
+
+8. Code quality requirements
+
+- Use clean, maintainable TypeScript.
+- Avoid duplicate declarations and incorrect variable assignments.
+- Avoid unnecessary full UI re-rendering.
+- Validate all important game data.
+- Handle errors gracefully.
+- Avoid introducing new dependencies unless necessary.
+- Keep the existing project architecture.
+
+9. GitHub workflow
+
+The current verification work is on the branch:
+
+"milestone-1-final-verification"
+
+There is an existing draft pull request:
+
+https://github.com/demon78-png/money-clicker/pull/1
+
+Inspect the latest branch and pull request before making changes.
+
+Continue on the existing branch where appropriate. Do not create unnecessary duplicate pull requests.
+
+Do not merge into "main" without my explicit permission.
+
+10. Final report
+
+When finished, provide a clear report containing:
+
+1. Every bug discovered.
+2. Every bug fixed.
+3. Files changed.
+4. Tests added.
+5. Tests actually executed and their results.
+6. Whether the TypeScript check passed.
+7. Whether the production build passed.
+8. Whether GitHub Actions passed.
+9. Whether offline earnings duplication is fully resolved.
+10. Any remaining problems.
+
+Use these statuses honestly:
+
+- FIXED AND VERIFIED
+- FIXED BUT NOT VERIFIED
+- STILL NEEDS FIXING
+
+FINAL INSTRUCTION
+
+Prioritize correctness, save safety, and stability over adding new features.
+
+Do not claim that Business Empire is completely fixed until the automated tests, TypeScript checks, and production build have actually passed.
+
+Complete the remaining Milestone 1 work first. Do not begin Milestone 2 until I approve it.

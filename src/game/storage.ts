@@ -4,6 +4,7 @@ import {
   OFFLINE_CAP_SECONDS,
   OFFLINE_RATE_FACTOR,
   SAVE_BACKUP_KEY,
+  SAVE_OFFLINE_CHECKPOINT_KEY,
   SAVE_STORAGE_KEY,
   SUPPORTED_SAVE_VERSIONS,
   UPGRADES,
@@ -33,6 +34,32 @@ function safeOptionalNonNegNumber(value: unknown, fallback: number): number {
   return value;
 }
 
+function readOfflineCheckpoint(storage: StorageLike, now: number): number {
+  try {
+    const raw = storage.getItem(SAVE_OFFLINE_CHECKPOINT_KEY);
+    if (!raw) return 0;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      return 0;
+    }
+    return parsed > now ? now : parsed;
+  } catch {
+    return 0;
+  }
+}
+
+function writeOfflineCheckpoint(storage: StorageLike, claimedAt: number, now: number): void {
+  try {
+    const existing = readOfflineCheckpoint(storage, now);
+    const next = Math.max(existing, Math.min(claimedAt, now));
+    if (Number.isFinite(next) && next >= 0) {
+      storage.setItem(SAVE_OFFLINE_CHECKPOINT_KEY, String(next));
+    }
+  } catch {
+    // Ignore storage checkpoint write failure
+  }
+}
+
 export type SaveParseResult =
   | {
       ok: true;
@@ -46,7 +73,11 @@ export type SaveParseResult =
       reason: 'corrupt_json' | 'invalid_shape' | 'unsupported_version' | 'corrupt_fields';
     };
 
-export function parseAndValidateSave(rawJson: string, now = Date.now()): SaveParseResult {
+export function parseAndValidateSave(
+  rawJson: string,
+  now = Date.now(),
+  minClaimTimestamp = 0
+): SaveParseResult {
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawJson);
@@ -83,6 +114,9 @@ export function parseAndValidateSave(rawJson: string, now = Date.now()): SavePar
     return { ok: false, reason: 'corrupt_fields' };
   }
   if (parsed.prestigePoints !== undefined && !isValidNonNegNumber(parsed.prestigePoints)) {
+    return { ok: false, reason: 'corrupt_fields' };
+  }
+  if (parsed.lifetimeEarned !== undefined && !isValidNonNegNumber(parsed.lifetimeEarned)) {
     return { ok: false, reason: 'corrupt_fields' };
   }
   if (parsed.businesses !== undefined && !isPlainObject(parsed.businesses)) {
@@ -140,14 +174,19 @@ export function parseAndValidateSave(rawJson: string, now = Date.now()): SavePar
   const totalClicks = Math.floor(safeOptionalNonNegNumber(parsed.totalClicks, 0));
   const playTimeSeconds = safeOptionalNonNegNumber(parsed.playTimeSeconds, 0);
 
-  // Guard against missing, invalid, negative, or future timestamps
-  const validLastSave =
+  // Guard against missing, non-numeric, negative, or future timestamps
+  const hasValidLastSave =
     typeof parsed.lastSave === 'number' &&
     Number.isFinite(parsed.lastSave) &&
     parsed.lastSave >= 0 &&
-    parsed.lastSave <= now
-      ? parsed.lastSave
-      : now;
+    parsed.lastSave <= now;
+
+  const validLastSave = hasValidLastSave ? (parsed.lastSave as number) : now;
+  const safeMinClaim =
+    Number.isFinite(minClaimTimestamp) && minClaimTimestamp >= 0 && minClaimTimestamp <= now
+      ? minClaimTimestamp
+      : 0;
+  const effectiveLastSave = hasValidLastSave ? Math.max(validLastSave, safeMinClaim) : now;
 
   const baseState: GameState = {
     saveVersion: CURRENT_SAVE_VERSION,
@@ -165,7 +204,7 @@ export function parseAndValidateSave(rawJson: string, now = Date.now()): SavePar
     offlineEarnings: 0,
   };
 
-  const diffSeconds = Math.max(0, (now - validLastSave) / 1000);
+  const diffSeconds = Math.max(0, (now - effectiveLastSave) / 1000);
   const cappedSeconds = Math.min(diffSeconds, OFFLINE_CAP_SECONDS);
   const perSecond = calcTotalPerSecond(baseState);
   const offlineEarned = cappedSeconds * perSecond * OFFLINE_RATE_FACTOR;
@@ -213,6 +252,7 @@ export function saveGameToStorage(
     if (!storage.getItem(SAVE_BACKUP_KEY)) {
       storage.setItem(SAVE_BACKUP_KEY, serialized);
     }
+    writeOfflineCheckpoint(storage, now, now);
     return true;
   } catch {
     return false;
@@ -223,6 +263,7 @@ export function resetGameStorage(storage: StorageLike): void {
   try {
     storage.removeItem(SAVE_STORAGE_KEY);
     storage.removeItem(SAVE_BACKUP_KEY);
+    storage.removeItem(SAVE_OFFLINE_CHECKPOINT_KEY);
   } catch {
     // Ignore storage removal errors
   }
@@ -250,13 +291,16 @@ export function loadSaveFromStorage(
     };
   }
 
+  const offlineCheckpoint = readOfflineCheckpoint(storage, now);
+
   if (!rawPrimary) {
     if (rawBackup) {
-      const backupParsed = parseAndValidateSave(rawBackup, now);
+      const backupParsed = parseAndValidateSave(rawBackup, now, offlineCheckpoint);
       if (backupParsed.ok) {
         const serialized = serializeSave(backupParsed.state, now);
         try {
           storage.setItem(SAVE_STORAGE_KEY, serialized);
+          writeOfflineCheckpoint(storage, now, now);
         } catch {
           // Proceed in memory even if write fails
         }
@@ -281,7 +325,7 @@ export function loadSaveFromStorage(
     };
   }
 
-  const parsedPrimary = parseAndValidateSave(rawPrimary, now);
+  const parsedPrimary = parseAndValidateSave(rawPrimary, now, offlineCheckpoint);
 
   if (parsedPrimary.ok) {
     let finalState = parsedPrimary.state;
@@ -294,6 +338,7 @@ export function loadSaveFromStorage(
           finalState = options.onBeforeMigrateWrite(finalState);
         }
         storage.setItem(SAVE_STORAGE_KEY, serializeSave(finalState, now));
+        writeOfflineCheckpoint(storage, now, now);
       } catch {
         return {
           state: createInitialGameState(now),
@@ -316,13 +361,12 @@ export function loadSaveFromStorage(
       };
     }
 
-    // Current version: immediately persist updated timestamp & offline earnings to prevent duplicate claims
+    // Current version: immediately persist updated timestamp, backup, and offline checkpoint
     try {
       const serialized = serializeSave(finalState, now);
       storage.setItem(SAVE_STORAGE_KEY, serialized);
-      if (!rawBackup) {
-        storage.setItem(SAVE_BACKUP_KEY, serialized);
-      }
+      storage.setItem(SAVE_BACKUP_KEY, serialized);
+      writeOfflineCheckpoint(storage, now, now);
     } catch {
       // Non-fatal if storage quota fails on timestamp refresh
     }
@@ -340,10 +384,13 @@ export function loadSaveFromStorage(
   // Primary save failed validation or has unsupported version.
   // NEVER overwrite SAVE_STORAGE_KEY with a fresh game.
   if (rawBackup) {
-    const parsedBackup = parseAndValidateSave(rawBackup, now);
+    const parsedBackup = parseAndValidateSave(rawBackup, now, offlineCheckpoint);
     if (parsedBackup.ok) {
       try {
-        storage.setItem(SAVE_STORAGE_KEY, serializeSave(parsedBackup.state, now));
+        const serialized = serializeSave(parsedBackup.state, now);
+        storage.setItem(SAVE_STORAGE_KEY, serialized);
+        storage.setItem(SAVE_BACKUP_KEY, serialized);
+        writeOfflineCheckpoint(storage, now, now);
       } catch {
         // Ignore write failure
       }

@@ -133,6 +133,16 @@ test('manager system boosts only target business income, disables cleanly, and n
   assert.equal(disabled.managers.lemonade, false);
   assert.ok(Math.abs(calcBusinessPerSecond(disabled, 'lemonade') - 0.1) < 1e-9);
   assert.ok(Math.abs(calcTotalPerSecond(disabled) - 1.1) < 1e-9);
+
+  // Manager bonus scales accurately when business levels up (10 owned = Lv.2) and global upgrades are bought
+  let scaled = { ...hired, money: 1e6, lifetimeEarned: 1e6 };
+  scaled = buyBusiness(scaled, 'lemonade', 9)!.state; // 10 owned -> Lv.2 (10 * 0.1 * 2 = 2.0/s base * 1.25 mgr = 2.5/s)
+  assert.equal(scaled.businesses.lemonade.level, 2);
+  assert.ok(Math.abs(calcBusinessPerSecond(scaled, 'lemonade') - 2.5) < 1e-9);
+
+  scaled = buyBusiness(scaled, 'pizza', 1)!.state;
+  scaled = buyUpgrade(scaled, 'multi1')!; // 2x global multiplier -> lemonade becomes 5.0/s
+  assert.ok(Math.abs(calcBusinessPerSecond(scaled, 'lemonade') - 5.0) < 1e-9);
 });
 
 test('tickGame accrues income over dt and clamps extreme spikes', () => {
