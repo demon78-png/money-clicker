@@ -1,20 +1,34 @@
 import {
   BUSINESSES,
   CURRENT_SAVE_VERSION,
+  MAX_STAFF_TRAINING_LEVEL,
   OFFLINE_CAP_SECONDS,
-  OFFLINE_RATE_FACTOR,
+  REGIONS,
+  RESEARCH_NODES,
+  RIVALS,
   SAVE_BACKUP_KEY,
   SAVE_OFFLINE_CHECKPOINT_KEY,
   SAVE_STORAGE_KEY,
+  STAFF_ROLE_MAP,
   SUPPORTED_SAVE_VERSIONS,
   UPGRADES,
 } from './data';
-import { calcTotalPerSecond, createInitialGameState } from './engine';
+import {
+  calcResearchPerSecond,
+  calcTotalPerSecond,
+  createEmptyRivals,
+  createInitialGameState,
+  getOfflineRateFactor,
+} from './engine';
 import type {
   BusinessId,
   BusinessState,
   GameState,
+  RegionId,
+  ResearchId,
+  RivalId,
   SaveLoadResult,
+  StaffState,
   StorageLike,
   UpgradeId,
 } from './types';
@@ -128,6 +142,24 @@ export function parseAndValidateSave(
   if (parsed.managers !== undefined && !isPlainObject(parsed.managers)) {
     return { ok: false, reason: 'corrupt_fields' };
   }
+  if (parsed.researchPoints !== undefined && !isValidNonNegNumber(parsed.researchPoints)) {
+    return { ok: false, reason: 'corrupt_fields' };
+  }
+  if (parsed.treasuryInvested !== undefined && !isValidNonNegNumber(parsed.treasuryInvested)) {
+    return { ok: false, reason: 'corrupt_fields' };
+  }
+  if (parsed.staff !== undefined && !isPlainObject(parsed.staff)) {
+    return { ok: false, reason: 'corrupt_fields' };
+  }
+  if (parsed.research !== undefined && !isPlainObject(parsed.research)) {
+    return { ok: false, reason: 'corrupt_fields' };
+  }
+  if (parsed.regions !== undefined && !isPlainObject(parsed.regions)) {
+    return { ok: false, reason: 'corrupt_fields' };
+  }
+  if (parsed.rivalsDefeated !== undefined && !isPlainObject(parsed.rivalsDefeated)) {
+    return { ok: false, reason: 'corrupt_fields' };
+  }
 
   const businesses = {} as Record<BusinessId, BusinessState>;
   const rawBiz = isPlainObject(parsed.businesses) ? parsed.businesses : {};
@@ -163,6 +195,59 @@ export function parseAndValidateSave(
     managers[b.id] = businesses[b.id].owned > 0 && rawMgr[b.id] === true;
   }
 
+  const rawStaff = isPlainObject(parsed.staff) ? parsed.staff : {};
+  for (const key of ['workers', 'researchers', 'executives', 'trainingLevel'] as const) {
+    if (rawStaff[key] !== undefined && !isValidNonNegNumber(rawStaff[key])) {
+      return { ok: false, reason: 'corrupt_fields' };
+    }
+  }
+  const staff: StaffState = {
+    workers: Math.min(
+      STAFF_ROLE_MAP.workers.maxCount,
+      Math.floor(safeOptionalNonNegNumber(rawStaff.workers, 0))
+    ),
+    researchers: Math.min(
+      STAFF_ROLE_MAP.researchers.maxCount,
+      Math.floor(safeOptionalNonNegNumber(rawStaff.researchers, 0))
+    ),
+    executives: Math.min(
+      STAFF_ROLE_MAP.executives.maxCount,
+      Math.floor(safeOptionalNonNegNumber(rawStaff.executives, 0))
+    ),
+    trainingLevel: Math.min(
+      MAX_STAFF_TRAINING_LEVEL,
+      Math.floor(safeOptionalNonNegNumber(rawStaff.trainingLevel, 0))
+    ),
+  };
+
+  const research = {} as Record<ResearchId, boolean>;
+  const rawResearch = isPlainObject(parsed.research) ? parsed.research : {};
+  for (const r of RESEARCH_NODES) {
+    research[r.id] = rawResearch[r.id] === true;
+  }
+
+  const regions = {} as Record<RegionId, number>;
+  const rawRegions = isPlainObject(parsed.regions) ? parsed.regions : {};
+  for (const reg of REGIONS) {
+    if (reg.id === 'north_america') {
+      regions[reg.id] = 100;
+    } else if (rawRegions[reg.id] !== undefined) {
+      if (!isValidNonNegNumber(rawRegions[reg.id])) {
+        return { ok: false, reason: 'corrupt_fields' };
+      }
+      const pct = Math.min(100, Math.floor(rawRegions[reg.id] as number));
+      regions[reg.id] = Math.floor(pct / 25) * 25;
+    } else {
+      regions[reg.id] = 0;
+    }
+  }
+
+  const rivalsDefeated = createEmptyRivals();
+  const rawRivals = isPlainObject(parsed.rivalsDefeated) ? parsed.rivalsDefeated : {};
+  for (const rv of RIVALS) {
+    rivalsDefeated[rv.id] = rawRivals[rv.id] === true;
+  }
+
   const money = safeOptionalNonNegNumber(parsed.money, 0);
   const prestigePoints = Math.floor(safeOptionalNonNegNumber(parsed.prestigePoints, 0));
   const totalPrestiges = Math.floor(safeOptionalNonNegNumber(parsed.totalPrestiges, 0));
@@ -173,6 +258,8 @@ export function parseAndValidateSave(
   );
   const totalClicks = Math.floor(safeOptionalNonNegNumber(parsed.totalClicks, 0));
   const playTimeSeconds = safeOptionalNonNegNumber(parsed.playTimeSeconds, 0);
+  const researchPoints = safeOptionalNonNegNumber(parsed.researchPoints, 0);
+  const treasuryInvested = safeOptionalNonNegNumber(parsed.treasuryInvested, 0);
 
   // Guard against missing, non-numeric, negative, or future timestamps
   const hasValidLastSave =
@@ -202,18 +289,29 @@ export function parseAndValidateSave(
     upgrades,
     managers,
     offlineEarnings: 0,
+    researchPoints,
+    staff,
+    research,
+    regions,
+    treasuryInvested,
+    rivalsDefeated,
   };
 
   const diffSeconds = Math.max(0, (now - effectiveLastSave) / 1000);
   const cappedSeconds = Math.min(diffSeconds, OFFLINE_CAP_SECONDS);
+  const offlineRate = getOfflineRateFactor(baseState);
   const perSecond = calcTotalPerSecond(baseState);
-  const offlineEarned = cappedSeconds * perSecond * OFFLINE_RATE_FACTOR;
+  const offlineEarned = cappedSeconds * perSecond * offlineRate;
+  const offlineRP = cappedSeconds * calcResearchPerSecond(baseState) * offlineRate;
 
   if (offlineEarned > 0) {
     baseState.money += offlineEarned;
     baseState.lifetimeEarned += offlineEarned;
     baseState.lifetimeAllTimeEarned += offlineEarned;
     baseState.offlineEarnings = offlineEarned;
+  }
+  if (offlineRP > 0) {
+    baseState.researchPoints += offlineRP;
   }
 
   return {

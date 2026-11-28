@@ -6,6 +6,7 @@ import {
   calcMaxAffordableQuantity,
   formatMoney,
   formatRate,
+  getEffectiveManagerMultiplier,
   isBusinessUnlocked,
 } from '../game/engine';
 import type { BusinessConfig, BusinessId, GameState } from '../game/types';
@@ -22,6 +23,7 @@ export function BusinessCard({ business, state, onBuy, onToggleManager }: Busine
   const bizState = state.businesses[business.id];
   const unlocked = isBusinessUnlocked(state, business.id);
   const managerActive = state.managers[business.id];
+  const managerBonusPct = Math.round((getEffectiveManagerMultiplier(state) - 1) * 100);
 
   const cost1 = calcBusinessCost(business.id, bizState.owned, 1);
   const cost10 = calcBusinessCost(business.id, bizState.owned, 10);
@@ -72,7 +74,7 @@ export function BusinessCard({ business, state, onBuy, onToggleManager }: Busine
                 <>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono tabular-nums text-emerald-400 font-semibold">
-                    Mgr +25%
+                    Mgr +{managerBonusPct}%
                   </span>
                 </>
               )}
@@ -161,15 +163,15 @@ export function BusinessCard({ business, state, onBuy, onToggleManager }: Busine
           disabled={bizState.owned <= 0}
           aria-label={
             managerActive
-              ? `Disable auto manager (+25% income) for ${business.name}`
-              : `Assign auto manager (+25% income) for ${business.name}`
+              ? `Disable auto manager (+${managerBonusPct}% income) for ${business.name}`
+              : `Assign auto manager (+${managerBonusPct}% income) for ${business.name}`
           }
           title={
             bizState.owned <= 0
-              ? 'Own at least 1 unit to assign a manager (+25% income)'
+              ? `Own at least 1 unit to assign a manager (+${managerBonusPct}% income)`
               : managerActive
-              ? 'Manager active: +25% business income (click to pause)'
-              : 'Assign manager: +25% business income'
+              ? `Manager active: +${managerBonusPct}% business income (click to pause)`
+              : `Assign manager: +${managerBonusPct}% business income`
           }
           aria-pressed={managerActive}
           className={`inline-flex items-center justify-center gap-1 px-2 py-2 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
@@ -181,7 +183,7 @@ export function BusinessCard({ business, state, onBuy, onToggleManager }: Busine
           {managerActive ? (
             <>
               <Check className="w-3 h-3 shrink-0" aria-hidden="true" />
-              <span>+25%</span>
+              <span>+{managerBonusPct}%</span>
             </>
           ) : (
             <>

@@ -7,6 +7,7 @@ import {
   formatDuration,
   formatMoney,
   formatRate,
+  getEffectiveManagerMultiplier,
   getMultiplierBreakdown,
   previewPrestige,
 } from '../game/engine';
@@ -21,6 +22,7 @@ export function StatsPanel({ state }: StatsPanelProps) {
   const clickValue = calcClickValue(state);
   const multipliers = getMultiplierBreakdown(state);
   const prestige = previewPrestige(state);
+  const managerBonusPct = Math.round((getEffectiveManagerMultiplier(state) - 1) * 100);
 
   const totalUnits = BUSINESSES.reduce((sum, b) => sum + state.businesses[b.id].owned, 0);
   const activeManagers = BUSINESSES.filter((b) => state.managers[b.id]).length;
@@ -38,6 +40,13 @@ export function StatsPanel({ state }: StatsPanelProps) {
       share,
     };
   });
+
+  const hasAnyBonus =
+    multipliers.upgradeMultipliers.length > 0 ||
+    state.prestigePoints > 0 ||
+    multipliers.staffMultiplier > 1 ||
+    multipliers.researchMultiplier > 1 ||
+    multipliers.regionMultiplier > 1;
 
   return (
     <section data-testid="stats-panel" className="space-y-6">
@@ -115,7 +124,7 @@ export function StatsPanel({ state }: StatsPanelProps) {
                     </span>
                     {item.managerActive && (
                       <span className="text-emerald-400 font-mono tabular-nums font-semibold">
-                        · Mgr +25%
+                        · Mgr +{managerBonusPct}%
                       </span>
                     )}
                   </div>
@@ -176,9 +185,9 @@ export function StatsPanel({ state }: StatsPanelProps) {
 
           <div className="pt-2 space-y-1.5">
             <div className="text-xs font-semibold text-slate-300">Active Multiplier Sources</div>
-            {multipliers.upgradeMultipliers.length === 0 && state.prestigePoints === 0 ? (
+            {!hasAnyBonus ? (
               <p className="text-xs text-slate-400">
-                Base 1.00x rate active. Purchase multiplier upgrades or prestige to compound growth.
+                Base 1.00x rate active. Recruit staff, research tech, expand globally, or prestige to compound growth.
               </p>
             ) : (
               <ul className="space-y-1 text-xs">
@@ -186,6 +195,24 @@ export function StatsPanel({ state }: StatsPanelProps) {
                   <li className="flex items-center justify-between text-amber-300">
                     <span>Prestige Points ({state.prestigePoints})</span>
                     <span className="font-mono tabular-nums">{multipliers.prestigeMultiplier.toFixed(2)}x</span>
+                  </li>
+                )}
+                {multipliers.staffMultiplier > 1 && (
+                  <li className="flex items-center justify-between text-sky-300">
+                    <span>Corporate Staff</span>
+                    <span className="font-mono tabular-nums">{multipliers.staffMultiplier.toFixed(2)}x</span>
+                  </li>
+                )}
+                {multipliers.researchMultiplier > 1 && (
+                  <li className="flex items-center justify-between text-sky-300">
+                    <span>Research & Tech</span>
+                    <span className="font-mono tabular-nums">{multipliers.researchMultiplier.toFixed(2)}x</span>
+                  </li>
+                )}
+                {multipliers.regionMultiplier > 1 && (
+                  <li className="flex items-center justify-between text-emerald-300">
+                    <span>Global Expansion</span>
+                    <span className="font-mono tabular-nums">{multipliers.regionMultiplier.toFixed(2)}x</span>
                   </li>
                 )}
                 {multipliers.upgradeMultipliers.map((m) => (

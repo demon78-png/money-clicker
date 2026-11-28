@@ -18,7 +18,35 @@ export type UpgradeId =
   | 'auto2'
   | 'mega1';
 
-export type NavTab = 'dashboard' | 'businesses' | 'upgrades' | 'stats';
+export type ResearchId =
+  | 'supply_chain'
+  | 'lean_ops'
+  | 'automation_ai'
+  | 'quant_finance'
+  | 'global_logistics'
+  | 'autonomous_core';
+
+export type RegionId =
+  | 'north_america'
+  | 'europe'
+  | 'asia_pacific'
+  | 'south_america'
+  | 'middle_east_africa'
+  | 'oceania';
+
+export type RivalId = 'vertex' | 'apex' | 'global_corp' | 'titan';
+
+export type StaffRole = 'workers' | 'researchers' | 'executives';
+
+export type NavTab =
+  | 'dashboard'
+  | 'businesses'
+  | 'employees'
+  | 'finance'
+  | 'research'
+  | 'global'
+  | 'upgrades'
+  | 'stats';
 
 export interface BusinessConfig {
   id: BusinessId;
@@ -46,6 +74,59 @@ export interface UpgradeConfig {
   value: number;
 }
 
+export interface StaffState {
+  workers: number;
+  researchers: number;
+  executives: number;
+  trainingLevel: number;
+}
+
+export interface StaffRoleConfig {
+  id: StaffRole;
+  name: string;
+  title: string;
+  baseCost: number;
+  costGrowth: number;
+  maxCount: number;
+  effectDesc: string;
+}
+
+export interface ResearchConfig {
+  id: ResearchId;
+  name: string;
+  costRP: number;
+  requires: ResearchId[];
+  desc: string;
+  incomeMultiplier: number;
+  clickMultiplier?: number;
+  managerBonusMultiplier?: number;
+  offlineRateOverride?: number;
+  expansionDiscount?: number;
+  researchRateMultiplier?: number;
+  tier: number;
+}
+
+export interface RegionConfig {
+  id: RegionId;
+  name: string;
+  unlockCostCash: number;
+  unlockCostRP: number;
+  stepCostCash: number;
+  stepCostRP: number;
+  bonusPerUnlock: number;
+  bonusAtFull: number;
+  desc: string;
+}
+
+export interface RivalConfig {
+  id: RivalId;
+  name: string;
+  sector: string;
+  targetNetWorth: number;
+  rewardCash: number;
+  rewardRP: number;
+}
+
 export interface GameState {
   saveVersion: number;
   money: number;
@@ -60,10 +141,20 @@ export interface GameState {
   upgrades: Record<UpgradeId, boolean>;
   managers: Record<BusinessId, boolean>;
   offlineEarnings: number;
+  // Milestone 2 fields
+  researchPoints: number;
+  staff: StaffState;
+  research: Record<ResearchId, boolean>;
+  regions: Record<RegionId, number>;
+  treasuryInvested: number;
+  rivalsDefeated: Record<RivalId, boolean>;
 }
 
 export interface MultiplierBreakdown {
   prestigeMultiplier: number;
+  staffMultiplier: number;
+  researchMultiplier: number;
+  regionMultiplier: number;
   upgradeMultipliers: Array<{ id: UpgradeId; name: string; factor: number }>;
   totalMultiplier: number;
 }
@@ -77,6 +168,20 @@ export interface PrestigePreview {
   nextPointLifetimeRequired: number;
   progressToNextPoint: number;
   canPrestige: boolean;
+}
+
+export interface EmpireLevelInfo {
+  level: number;
+  progress: number;
+  currentXp: number;
+  nextLevelXp: number;
+  title: string;
+}
+
+export interface FinancePoint {
+  timestamp: number;
+  netWorth: number;
+  perSecond: number;
 }
 
 export interface StorageLike {

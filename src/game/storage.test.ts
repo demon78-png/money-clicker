@@ -335,3 +335,48 @@ test('offline 7 & 8: recovers from valid backup when primary corrupted, and paus
   assert.ok(failed.message);
   assert.equal(bothCorruptStorage.getItem(SAVE_STORAGE_KEY), '{broken-primary');
 });
+
+test('Milestone 2: migrates v2 save to v3 safely and persists Milestone 2 fields without duplicating offline RP', () => {
+  const v2Raw = JSON.stringify({
+    saveVersion: 2,
+    money: 5000,
+    prestigePoints: 1,
+    totalPrestiges: 1,
+    lifetimeEarned: 5000,
+    lifetimeAllTimeEarned: 2e12,
+    totalClicks: 42,
+    playTimeSeconds: 300,
+    lastSave: 1000,
+    businesses: {
+      lemonade: { owned: 10, level: 2 },
+      newsstand: { owned: 2, level: 1 },
+    },
+    upgrades: { clicker1: true },
+    managers: { lemonade: true },
+    offlineEarnings: 0,
+  });
+
+  const storage = createMemoryStorage({ [SAVE_STORAGE_KEY]: v2Raw });
+  const migrated = loadSaveFromStorage(storage, 1000);
+  assert.equal(migrated.status, 'migrated');
+  assert.equal(migrated.state.saveVersion, CURRENT_SAVE_VERSION);
+  assert.equal(migrated.state.money, 5000);
+  assert.equal(migrated.state.prestigePoints, 1);
+  assert.equal(migrated.state.businesses.lemonade.owned, 10);
+  assert.equal(migrated.state.managers.lemonade, true);
+  assert.equal(migrated.state.regions.north_america, 100);
+  assert.equal(migrated.state.regions.europe, 0);
+  assert.equal(migrated.state.staff.workers, 0);
+  assert.equal(storage.getItem(SAVE_BACKUP_KEY), v2Raw);
+
+  // Rejects corrupted Milestone 2 fields without overwriting primary save
+  const badV3 = JSON.stringify({
+    ...migrated.state,
+    staff: { workers: -5 },
+  });
+  const corruptM2Storage = createMemoryStorage({ [SAVE_STORAGE_KEY]: badV3 });
+  const corruptRes = loadSaveFromStorage(corruptM2Storage, 2000);
+  assert.equal(corruptRes.status, 'corrupted');
+  assert.equal(corruptRes.allowAutoPersist, false);
+  assert.equal(corruptM2Storage.getItem(SAVE_STORAGE_KEY), badV3);
+});

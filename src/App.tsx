@@ -1,31 +1,65 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BusinessGrid } from './components/BusinessGrid';
+import { EmployeesPanel } from './components/EmployeesPanel';
 import { EmpireHero } from './components/EmpireHero';
+import { FinancePanel } from './components/FinancePanel';
+import { GlobalPanel } from './components/GlobalPanel';
 import { PrestigeModal, ResetConfirmModal, ToastBanner } from './components/Modals';
 import { ParticleCanvas, type ParticleCanvasHandle } from './components/ParticleCanvas';
+import { ResearchPanel } from './components/ResearchPanel';
 import { SidebarNav } from './components/SidebarNav';
 import { StatsPanel } from './components/StatsPanel';
 import { TopHud } from './components/TopHud';
 import { UpgradesPanel } from './components/UpgradesPanel';
-import { BUSINESSES, BUSINESS_MAP, UPGRADES, UPGRADE_MAP } from './game/data';
+import {
+  BUSINESSES,
+  BUSINESS_MAP,
+  REGIONS,
+  REGION_MAP,
+  RESEARCH_MAP,
+  RIVAL_MAP,
+  STAFF_ROLE_MAP,
+  UPGRADES,
+  UPGRADE_MAP,
+} from './game/data';
 import {
   applyClick,
   buyBusiness,
+  buyResearch,
   buyUpgrade,
   calcClickValue,
+  calcEmpireLevel,
+  calcNetWorth,
   calcTotalPerSecond,
+  claimRivalMilestone,
   createInitialGameState,
+  expandRegion,
   formatMoney,
   getGlobalMultiplier,
+  hireStaff,
+  investTreasury,
   isUpgradeUnlocked,
   performPrestige,
   previewPrestige,
   tickGame,
   toggleManager,
+  trainStaff,
+  withdrawTreasury,
 } from './game/engine';
 import { soundEngine } from './game/sound';
 import { loadSaveFromStorage, resetGameStorage, saveGameToStorage } from './game/storage';
-import type { BusinessId, GameState, NavTab, SaveLoadStatus, UpgradeId } from './game/types';
+import type {
+  BusinessId,
+  FinancePoint,
+  GameState,
+  NavTab,
+  RegionId,
+  ResearchId,
+  RivalId,
+  SaveLoadStatus,
+  StaffRole,
+  UpgradeId,
+} from './game/types';
 
 function loadInitialEmpire(): {
   state: GameState;
@@ -82,6 +116,13 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [financeHistory, setFinanceHistory] = useState<FinancePoint[]>(() => [
+    {
+      timestamp: Date.now(),
+      netWorth: calcNetWorth(initialRef.current!.state),
+      perSecond: calcTotalPerSecond(initialRef.current!.state),
+    },
+  ]);
 
   const particleRef = useRef<ParticleCanvasHandle | null>(null);
   const latestStateRef = useRef<GameState>(gameState);
@@ -140,6 +181,19 @@ export default function App() {
       setGameState((prev) => tickGame(prev, dtSec));
     }, 100);
 
+    const historySample = window.setInterval(() => {
+      const cur = latestStateRef.current;
+      setFinanceHistory((prev) => {
+        const next: FinancePoint = {
+          timestamp: Date.now(),
+          netWorth: calcNetWorth(cur),
+          perSecond: calcTotalPerSecond(cur),
+        };
+        const merged = [...prev, next];
+        return merged.length > 60 ? merged.slice(merged.length - 60) : merged;
+      });
+    }, 2000);
+
     const autoSave = window.setInterval(() => {
       persistState(latestStateRef.current, false);
     }, 15000);
@@ -151,6 +205,7 @@ export default function App() {
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
       window.clearInterval(interval);
+      window.clearInterval(historySample);
       window.clearInterval(autoSave);
       window.removeEventListener('beforeunload', onBeforeUnload);
     };
@@ -218,6 +273,88 @@ export default function App() {
     [showToast]
   );
 
+  const handleHireStaff = useCallback(
+    (role: StaffRole) => {
+      const cfg = STAFF_ROLE_MAP[role];
+      const next = hireStaff(latestStateRef.current, role);
+      if (!next) return;
+      setGameState(next);
+      soundEngine.playBuy();
+      showToast(`Hired ${cfg.name} (${next.staff[role]}/${cfg.maxCount})`);
+    },
+    [showToast]
+  );
+
+  const handleTrainStaff = useCallback(() => {
+    const next = trainStaff(latestStateRef.current);
+    if (!next) return;
+    setGameState(next);
+    soundEngine.playUpgrade();
+    showToast(`Executive Training upgraded to Tier ${next.staff.trainingLevel}`);
+  }, [showToast]);
+
+  const handleBuyResearch = useCallback(
+    (id: ResearchId) => {
+      const cfg = RESEARCH_MAP[id];
+      const next = buyResearch(latestStateRef.current, id);
+      if (!next) return;
+      setGameState(next);
+      soundEngine.playUpgrade();
+      particleRef.current?.spawnBurst(undefined, undefined, 16, '#38BDF8');
+      showToast(`Research completed: ${cfg.name}`);
+    },
+    [showToast]
+  );
+
+  const handleExpandRegion = useCallback(
+    (id: RegionId) => {
+      const cfg = REGION_MAP[id];
+      const next = expandRegion(latestStateRef.current, id);
+      if (!next) return;
+      setGameState(next);
+      soundEngine.playUpgrade();
+      showToast(`${cfg.name} presence expanded to ${next.regions[id]}%`);
+    },
+    [showToast]
+  );
+
+  const handleInvestTreasury = useCallback(
+    (amount: number) => {
+      const next = investTreasury(latestStateRef.current, amount);
+      if (!next) return;
+      const invested = next.treasuryInvested - latestStateRef.current.treasuryInvested;
+      setGameState(next);
+      soundEngine.playBuy();
+      showToast(`Deposited ${formatMoney(invested)} into Treasury Bonds`);
+    },
+    [showToast]
+  );
+
+  const handleWithdrawTreasury = useCallback(
+    (amount: number) => {
+      const next = withdrawTreasury(latestStateRef.current, amount);
+      if (!next) return;
+      const withdrawn = latestStateRef.current.treasuryInvested - next.treasuryInvested;
+      setGameState(next);
+      soundEngine.playClick();
+      showToast(`Redeemed ${formatMoney(withdrawn)} from Treasury Bonds`);
+    },
+    [showToast]
+  );
+
+  const handleClaimRival = useCallback(
+    (id: RivalId) => {
+      const cfg = RIVAL_MAP[id];
+      const next = claimRivalMilestone(latestStateRef.current, id);
+      if (!next) return;
+      setGameState(next);
+      soundEngine.playPrestige();
+      particleRef.current?.spawnBurst(undefined, undefined, 22, '#FBBF24');
+      showToast(`Surpassed ${cfg.name}! +${formatMoney(cfg.rewardCash)} & +${cfg.rewardRP} RP`);
+    },
+    [showToast]
+  );
+
   const handleConfirmPrestige = useCallback(() => {
     const res = performPrestige(latestStateRef.current, Date.now());
     if (!res) return;
@@ -237,6 +374,7 @@ export default function App() {
     setAllowAutoPersist(true);
     setSaveStatusBanner(null);
     setGameState(fresh);
+    setFinanceHistory([{ timestamp: Date.now(), netWorth: 0, perSecond: 0 }]);
     setOfflineBanner(null);
     setResetOpen(false);
     setActiveTab('dashboard');
@@ -255,6 +393,7 @@ export default function App() {
   const clickValue = useMemo(() => calcClickValue(gameState), [gameState]);
   const globalMultiplier = useMemo(() => getGlobalMultiplier(gameState), [gameState]);
   const prestigePreview = useMemo(() => previewPrestige(gameState), [gameState]);
+  const empireLevelInfo = useMemo(() => calcEmpireLevel(gameState), [gameState]);
 
   const totalBusinessesOwned = useMemo(
     () => BUSINESSES.reduce((sum, b) => sum + gameState.businesses[b.id].owned, 0),
@@ -274,6 +413,12 @@ export default function App() {
       ).length,
     [gameState]
   );
+  const totalStaffCount =
+    gameState.staff.workers + gameState.staff.researchers + gameState.staff.executives;
+  const unlockedRegionsCount = useMemo(
+    () => REGIONS.filter((r) => (gameState.regions[r.id] ?? 0) > 0).length,
+    [gameState.regions]
+  );
 
   return (
     <div className="min-h-screen flex flex-col bg-[#070D19] text-slate-100">
@@ -285,6 +430,8 @@ export default function App() {
         offlineEarnings={gameState.offlineEarnings}
         prestigePoints={gameState.prestigePoints}
         globalMultiplier={globalMultiplier}
+        researchPoints={gameState.researchPoints}
+        empireLevel={empireLevelInfo.level}
         canPrestige={prestigePreview.canPrestige}
         muted={muted}
         savedNotice={savedNotice}
@@ -302,6 +449,9 @@ export default function App() {
           affordableUpgradesCount={affordableUpgradesCount}
           boughtUpgradesCount={boughtUpgradesCount}
           totalUpgradesCount={UPGRADES.length}
+          researchPoints={gameState.researchPoints}
+          staffCount={totalStaffCount}
+          unlockedRegionsCount={unlockedRegionsCount}
         />
 
         <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 space-y-8">
@@ -363,6 +513,36 @@ export default function App() {
               state={gameState}
               onBuy={handleBuyBusiness}
               onToggleManager={handleToggleManager}
+            />
+          )}
+
+          {activeTab === 'employees' && (
+            <EmployeesPanel
+              state={gameState}
+              onHireStaff={handleHireStaff}
+              onTrainStaff={handleTrainStaff}
+              onToggleManager={handleToggleManager}
+            />
+          )}
+
+          {activeTab === 'finance' && (
+            <FinancePanel
+              state={gameState}
+              history={financeHistory}
+              onInvestTreasury={handleInvestTreasury}
+              onWithdrawTreasury={handleWithdrawTreasury}
+            />
+          )}
+
+          {activeTab === 'research' && (
+            <ResearchPanel state={gameState} onBuyResearch={handleBuyResearch} />
+          )}
+
+          {activeTab === 'global' && (
+            <GlobalPanel
+              state={gameState}
+              onExpandRegion={handleExpandRegion}
+              onClaimRival={handleClaimRival}
             />
           )}
 

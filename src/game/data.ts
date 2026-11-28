@@ -1,17 +1,35 @@
-import type { BusinessConfig, BusinessId, GameState, UpgradeConfig, UpgradeId } from './types';
+import type {
+  BusinessConfig,
+  BusinessId,
+  GameState,
+  RegionConfig,
+  RegionId,
+  ResearchConfig,
+  ResearchId,
+  RivalConfig,
+  RivalId,
+  StaffRole,
+  StaffRoleConfig,
+  UpgradeConfig,
+  UpgradeId,
+} from './types';
 
 export const SAVE_STORAGE_KEY = 'bizempire_v1';
 export const SAVE_BACKUP_KEY = 'bizempire_v1_backup';
 export const SAVE_OFFLINE_CHECKPOINT_KEY = 'bizempire_v1_offline_checkpoint';
-export const CURRENT_SAVE_VERSION = 2;
-export const SUPPORTED_SAVE_VERSIONS: readonly number[] = [1, 2];
+export const CURRENT_SAVE_VERSION = 3;
+export const SUPPORTED_SAVE_VERSIONS: readonly number[] = [1, 2, 3];
 export const COST_GROWTH_RATE = 1.15;
 export const MANAGER_INCOME_MULTIPLIER = 1.25;
+export const MANAGER_UPGRADED_MULTIPLIER = 1.35;
 export const MANAGER_BONUS_PERCENT = 25;
 export const OFFLINE_CAP_SECONDS = 8 * 3600;
 export const OFFLINE_RATE_FACTOR = 0.5;
+export const OFFLINE_QUANT_RATE_FACTOR = 0.6;
 export const PRESTIGE_DIVISOR = 1e12;
 export const PRESTIGE_BONUS_PER_POINT = 0.25;
+export const TREASURY_YIELD_RATE = 0.001; // 0.1% per second on invested principal
+export const MAX_STAFF_TRAINING_LEVEL = 5;
 
 export const BUSINESSES: readonly BusinessConfig[] = [
   {
@@ -168,6 +186,234 @@ export const UPGRADE_MAP: Record<UpgradeId, UpgradeConfig> = UPGRADES.reduce(
     return acc;
   },
   {} as Record<UpgradeId, UpgradeConfig>
+);
+
+export const STAFF_ROLES: readonly StaffRoleConfig[] = [
+  {
+    id: 'workers',
+    name: 'Operations Workers',
+    title: 'Frontline Output',
+    baseCost: 150,
+    costGrowth: 1.35,
+    maxCount: 50,
+    effectDesc: '+2% global revenue per worker (scaled by staff training)',
+  },
+  {
+    id: 'researchers',
+    name: 'R&D Researchers',
+    title: 'Innovation Lab',
+    baseCost: 600,
+    costGrowth: 1.4,
+    maxCount: 25,
+    effectDesc: '+3.0 RP/min passive research generation per researcher',
+  },
+  {
+    id: 'executives',
+    name: 'Market Executives',
+    title: 'Capital Strategy',
+    baseCost: 2500,
+    costGrowth: 1.45,
+    maxCount: 25,
+    effectDesc: '+5% click value & -1% global expansion cost per executive (max 25%)',
+  },
+] as const;
+
+export const STAFF_ROLE_MAP: Record<StaffRole, StaffRoleConfig> = STAFF_ROLES.reduce(
+  (acc, item) => {
+    acc[item.id] = item;
+    return acc;
+  },
+  {} as Record<StaffRole, StaffRoleConfig>
+);
+
+export const RESEARCH_NODES: readonly ResearchConfig[] = [
+  {
+    id: 'supply_chain',
+    name: 'Supply Chain Logistics',
+    costRP: 10,
+    requires: [],
+    desc: '+15% global business and click revenue across all operations.',
+    incomeMultiplier: 1.15,
+    tier: 1,
+  },
+  {
+    id: 'lean_ops',
+    name: 'Lean Operations',
+    costRP: 25,
+    requires: ['supply_chain'],
+    desc: '+20% global revenue and +10% additional click output.',
+    incomeMultiplier: 1.2,
+    clickMultiplier: 1.1,
+    tier: 2,
+  },
+  {
+    id: 'quant_finance',
+    name: 'Algorithmic Treasury',
+    costRP: 45,
+    requires: ['supply_chain'],
+    desc: '+20% global revenue and boosts offline earnings factor from 50% to 60%.',
+    incomeMultiplier: 1.2,
+    offlineRateOverride: OFFLINE_QUANT_RATE_FACTOR,
+    tier: 2,
+  },
+  {
+    id: 'automation_ai',
+    name: 'Advanced Automation',
+    costRP: 75,
+    requires: ['lean_ops'],
+    desc: '+25% global revenue and upgrades all active Managers from +25% to +35%.',
+    incomeMultiplier: 1.25,
+    managerBonusMultiplier: MANAGER_UPGRADED_MULTIPLIER,
+    tier: 3,
+  },
+  {
+    id: 'global_logistics',
+    name: 'Global Trade Network',
+    costRP: 120,
+    requires: ['automation_ai', 'quant_finance'],
+    desc: '+35% global revenue and reduces Global Expansion costs by 10%.',
+    incomeMultiplier: 1.35,
+    expansionDiscount: 0.1,
+    tier: 4,
+  },
+  {
+    id: 'autonomous_core',
+    name: 'Autonomous Enterprise',
+    costRP: 220,
+    requires: ['global_logistics'],
+    desc: '+50% global revenue and doubles Research Point generation.',
+    incomeMultiplier: 1.5,
+    researchRateMultiplier: 2,
+    tier: 5,
+  },
+] as const;
+
+export const RESEARCH_MAP: Record<ResearchId, ResearchConfig> = RESEARCH_NODES.reduce(
+  (acc, item) => {
+    acc[item.id] = item;
+    return acc;
+  },
+  {} as Record<ResearchId, ResearchConfig>
+);
+
+export const REGIONS: readonly RegionConfig[] = [
+  {
+    id: 'north_america',
+    name: 'North America',
+    unlockCostCash: 0,
+    unlockCostRP: 0,
+    stepCostCash: 0,
+    stepCostRP: 0,
+    bonusPerUnlock: 0,
+    bonusAtFull: 0,
+    desc: 'Domestic headquarters and primary operating market.',
+  },
+  {
+    id: 'europe',
+    name: 'Europe',
+    unlockCostCash: 15000,
+    unlockCostRP: 8,
+    stepCostCash: 25000,
+    stepCostRP: 5,
+    bonusPerUnlock: 0.1,
+    bonusAtFull: 0.15,
+    desc: 'High-density commercial hubs and industrial partnerships.',
+  },
+  {
+    id: 'asia_pacific',
+    name: 'Asia-Pacific',
+    unlockCostCash: 180000,
+    unlockCostRP: 20,
+    stepCostCash: 280000,
+    stepCostRP: 10,
+    bonusPerUnlock: 0.15,
+    bonusAtFull: 0.2,
+    desc: 'Fast-scaling manufacturing corridors and consumer megacities.',
+  },
+  {
+    id: 'south_america',
+    name: 'South America',
+    unlockCostCash: 1800000,
+    unlockCostRP: 40,
+    stepCostCash: 2600000,
+    stepCostRP: 18,
+    bonusPerUnlock: 0.15,
+    bonusAtFull: 0.2,
+    desc: 'Emerging resource logistics and hospitality networks.',
+  },
+  {
+    id: 'middle_east_africa',
+    name: 'Middle East & Africa',
+    unlockCostCash: 22000000,
+    unlockCostRP: 75,
+    stepCostCash: 35000000,
+    stepCostRP: 30,
+    bonusPerUnlock: 0.2,
+    bonusAtFull: 0.25,
+    desc: 'Strategic energy corridors, aviation hubs, and financial centers.',
+  },
+  {
+    id: 'oceania',
+    name: 'Oceania',
+    unlockCostCash: 350000000,
+    unlockCostRP: 130,
+    stepCostCash: 500000000,
+    stepCostRP: 45,
+    bonusPerUnlock: 0.25,
+    bonusAtFull: 0.35,
+    desc: 'Pacific maritime trade and aerospace launch corridors.',
+  },
+] as const;
+
+export const REGION_MAP: Record<RegionId, RegionConfig> = REGIONS.reduce(
+  (acc, item) => {
+    acc[item.id] = item;
+    return acc;
+  },
+  {} as Record<RegionId, RegionConfig>
+);
+
+export const RIVALS: readonly RivalConfig[] = [
+  {
+    id: 'vertex',
+    name: 'Vertex Group',
+    sector: 'Regional Retail',
+    targetNetWorth: 25000,
+    rewardCash: 5000,
+    rewardRP: 12,
+  },
+  {
+    id: 'apex',
+    name: 'Apex Holdings',
+    sector: 'Commercial Services',
+    targetNetWorth: 1500000,
+    rewardCash: 250000,
+    rewardRP: 30,
+  },
+  {
+    id: 'global_corp',
+    name: 'Global Corp',
+    sector: 'Multinational Conglomerate',
+    targetNetWorth: 120000000,
+    rewardCash: 15000000,
+    rewardRP: 70,
+  },
+  {
+    id: 'titan',
+    name: 'Titan Industries',
+    sector: 'Aerospace & AI Hegemon',
+    targetNetWorth: 15000000000,
+    rewardCash: 1500000000,
+    rewardRP: 160,
+  },
+] as const;
+
+export const RIVAL_MAP: Record<RivalId, RivalConfig> = RIVALS.reduce(
+  (acc, item) => {
+    acc[item.id] = item;
+    return acc;
+  },
+  {} as Record<RivalId, RivalConfig>
 );
 
 export function checkUpgradeUnlock(state: GameState, id: UpgradeId): boolean {

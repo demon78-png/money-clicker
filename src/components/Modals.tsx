@@ -60,9 +60,10 @@ export function PrestigeModal({
         </div>
 
         <p className="text-xs text-slate-300 leading-relaxed">
-          Prestiging resets your current cash, businesses, managers, and upgrades in exchange for
-          permanent <strong className="text-amber-300">Prestige Points</strong>. First point unlocks
-          at <span className="font-mono tabular-nums text-white">$1.00T</span> run lifetime earnings.
+          Prestiging resets your current cash, businesses, managers, upgrades, corporate staff,
+          research, global expansion, and treasury bonds in exchange for permanent{' '}
+          <strong className="text-amber-300">Prestige Points</strong>. First point unlocks at{' '}
+          <span className="font-mono tabular-nums text-white">$1.00T</span> run lifetime earnings.
         </p>
 
         <div className="rounded-xl bg-[#0B1324] border border-slate-800 p-4 space-y-2.5 text-sm">

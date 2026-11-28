@@ -4,10 +4,22 @@ import {
   COST_GROWTH_RATE,
   CURRENT_SAVE_VERSION,
   MANAGER_INCOME_MULTIPLIER,
+  MANAGER_UPGRADED_MULTIPLIER,
+  MAX_STAFF_TRAINING_LEVEL,
   OFFLINE_CAP_SECONDS,
+  OFFLINE_QUANT_RATE_FACTOR,
   OFFLINE_RATE_FACTOR,
   PRESTIGE_BONUS_PER_POINT,
   PRESTIGE_DIVISOR,
+  REGIONS,
+  REGION_MAP,
+  RESEARCH_MAP,
+  RESEARCH_NODES,
+  RIVALS,
+  RIVAL_MAP,
+  STAFF_ROLES,
+  STAFF_ROLE_MAP,
+  TREASURY_YIELD_RATE,
   UPGRADES,
   UPGRADE_MAP,
   checkUpgradeUnlock,
@@ -15,13 +27,19 @@ import {
 import type {
   BusinessId,
   BusinessState,
+  EmpireLevelInfo,
   GameState,
   MultiplierBreakdown,
   PrestigePreview,
+  RegionId,
+  ResearchId,
+  RivalId,
+  StaffRole,
+  StaffState,
   UpgradeId,
 } from './types';
 
-function createEmptyBusinesses(): Record<BusinessId, BusinessState> {
+export function createEmptyBusinesses(): Record<BusinessId, BusinessState> {
   const map = {} as Record<BusinessId, BusinessState>;
   for (const b of BUSINESSES) {
     map[b.id] = { owned: 0, level: 1 };
@@ -29,7 +47,7 @@ function createEmptyBusinesses(): Record<BusinessId, BusinessState> {
   return map;
 }
 
-function createEmptyUpgrades(): Record<UpgradeId, boolean> {
+export function createEmptyUpgrades(): Record<UpgradeId, boolean> {
   const map = {} as Record<UpgradeId, boolean>;
   for (const u of UPGRADES) {
     map[u.id] = false;
@@ -37,10 +55,43 @@ function createEmptyUpgrades(): Record<UpgradeId, boolean> {
   return map;
 }
 
-function createEmptyManagers(): Record<BusinessId, boolean> {
+export function createEmptyManagers(): Record<BusinessId, boolean> {
   const map = {} as Record<BusinessId, boolean>;
   for (const b of BUSINESSES) {
     map[b.id] = false;
+  }
+  return map;
+}
+
+export function createEmptyStaff(): StaffState {
+  return {
+    workers: 0,
+    researchers: 0,
+    executives: 0,
+    trainingLevel: 0,
+  };
+}
+
+export function createEmptyResearch(): Record<ResearchId, boolean> {
+  const map = {} as Record<ResearchId, boolean>;
+  for (const r of RESEARCH_NODES) {
+    map[r.id] = false;
+  }
+  return map;
+}
+
+export function createInitialRegions(): Record<RegionId, number> {
+  const map = {} as Record<RegionId, number>;
+  for (const reg of REGIONS) {
+    map[reg.id] = reg.id === 'north_america' ? 100 : 0;
+  }
+  return map;
+}
+
+export function createEmptyRivals(): Record<RivalId, boolean> {
+  const map = {} as Record<RivalId, boolean>;
+  for (const rv of RIVALS) {
+    map[rv.id] = false;
   }
   return map;
 }
@@ -60,6 +111,12 @@ export function createInitialGameState(now = Date.now()): GameState {
     upgrades: createEmptyUpgrades(),
     managers: createEmptyManagers(),
     offlineEarnings: 0,
+    researchPoints: 0,
+    staff: createEmptyStaff(),
+    research: createEmptyResearch(),
+    regions: createInitialRegions(),
+    treasuryInvested: 0,
+    rivalsDefeated: createEmptyRivals(),
   };
 }
 
@@ -113,6 +170,54 @@ export function sanitizeLoadedState(
     managers[b.id] = businesses[b.id].owned > 0 && rawMgr[b.id] === true;
   }
 
+  const rawStaff = (record.staff && typeof record.staff === 'object'
+    ? record.staff
+    : {}) as Record<string, unknown>;
+  const staff: StaffState = {
+    workers: Math.min(STAFF_ROLE_MAP.workers.maxCount, Math.floor(safeNonNegNumber(rawStaff.workers, 0))),
+    researchers: Math.min(
+      STAFF_ROLE_MAP.researchers.maxCount,
+      Math.floor(safeNonNegNumber(rawStaff.researchers, 0))
+    ),
+    executives: Math.min(
+      STAFF_ROLE_MAP.executives.maxCount,
+      Math.floor(safeNonNegNumber(rawStaff.executives, 0))
+    ),
+    trainingLevel: Math.min(
+      MAX_STAFF_TRAINING_LEVEL,
+      Math.floor(safeNonNegNumber(rawStaff.trainingLevel, 0))
+    ),
+  };
+
+  const research = createEmptyResearch();
+  const rawResearch = (record.research && typeof record.research === 'object'
+    ? record.research
+    : {}) as Record<string, unknown>;
+  for (const r of RESEARCH_NODES) {
+    research[r.id] = rawResearch[r.id] === true;
+  }
+
+  const regions = createInitialRegions();
+  const rawRegions = (record.regions && typeof record.regions === 'object'
+    ? record.regions
+    : {}) as Record<string, unknown>;
+  for (const reg of REGIONS) {
+    if (reg.id === 'north_america') {
+      regions[reg.id] = 100;
+    } else if (rawRegions[reg.id] !== undefined) {
+      const pct = Math.min(100, Math.floor(safeNonNegNumber(rawRegions[reg.id], 0)));
+      regions[reg.id] = Math.floor(pct / 25) * 25;
+    }
+  }
+
+  const rivalsDefeated = createEmptyRivals();
+  const rawRivals = (record.rivalsDefeated && typeof record.rivalsDefeated === 'object'
+    ? record.rivalsDefeated
+    : {}) as Record<string, unknown>;
+  for (const rv of RIVALS) {
+    rivalsDefeated[rv.id] = rawRivals[rv.id] === true;
+  }
+
   const money = safeNonNegNumber(record.money, 0);
   const prestigePoints = Math.floor(safeNonNegNumber(record.prestigePoints, 0));
   const totalPrestiges = Math.floor(safeNonNegNumber(record.totalPrestiges, 0));
@@ -123,6 +228,9 @@ export function sanitizeLoadedState(
   );
   const totalClicks = Math.floor(safeNonNegNumber(record.totalClicks, 0));
   const playTimeSeconds = safeNonNegNumber(record.playTimeSeconds, 0);
+  const researchPoints = safeNonNegNumber(record.researchPoints, 0);
+  const treasuryInvested = safeNonNegNumber(record.treasuryInvested, 0);
+
   const rawLastSave =
     typeof record.lastSave === 'number' &&
     Number.isFinite(record.lastSave) &&
@@ -145,18 +253,29 @@ export function sanitizeLoadedState(
     upgrades,
     managers,
     offlineEarnings: 0,
+    researchPoints,
+    staff,
+    research,
+    regions,
+    treasuryInvested,
+    rivalsDefeated,
   };
 
   const diffSeconds = Math.max(0, (now - rawLastSave) / 1000);
   const cappedSeconds = Math.min(diffSeconds, OFFLINE_CAP_SECONDS);
+  const offlineRate = getOfflineRateFactor(hydrated);
   const perSecond = calcTotalPerSecond(hydrated);
-  const offlineEarned = cappedSeconds * perSecond * OFFLINE_RATE_FACTOR;
+  const offlineEarned = cappedSeconds * perSecond * offlineRate;
+  const offlineRP = cappedSeconds * calcResearchPerSecond(hydrated) * offlineRate;
 
   if (offlineEarned > 0) {
     hydrated.money += offlineEarned;
     hydrated.lifetimeEarned += offlineEarned;
     hydrated.lifetimeAllTimeEarned += offlineEarned;
     hydrated.offlineEarnings = offlineEarned;
+  }
+  if (offlineRP > 0) {
+    hydrated.researchPoints += offlineRP;
   }
 
   return {
@@ -166,10 +285,54 @@ export function sanitizeLoadedState(
   };
 }
 
+export function getOfflineRateFactor(state: GameState): number {
+  return state.research?.quant_finance ? OFFLINE_QUANT_RATE_FACTOR : OFFLINE_RATE_FACTOR;
+}
+
+export function getEffectiveManagerMultiplier(state: GameState): number {
+  return state.research?.automation_ai ? MANAGER_UPGRADED_MULTIPLIER : MANAGER_INCOME_MULTIPLIER;
+}
+
+export function calcStaffProductionMultiplier(state: GameState): number {
+  const workers = state.staff?.workers ?? 0;
+  const training = state.staff?.trainingLevel ?? 0;
+  if (workers <= 0) return 1;
+  const trainingScale = 1 + training * 0.15;
+  return 1 + workers * 0.02 * trainingScale;
+}
+
+export function calcResearchMultiplier(state: GameState): number {
+  let mult = 1;
+  for (const node of RESEARCH_NODES) {
+    if (state.research?.[node.id]) {
+      mult *= node.incomeMultiplier;
+    }
+  }
+  return mult;
+}
+
+export function calcRegionMultiplier(state: GameState): number {
+  let bonus = 0;
+  for (const reg of REGIONS) {
+    const progress = state.regions?.[reg.id] ?? 0;
+    if (progress > 0 && reg.id !== 'north_america') {
+      bonus += reg.bonusPerUnlock;
+      if (progress >= 100) {
+        bonus += reg.bonusAtFull;
+      }
+    }
+  }
+  return 1 + bonus;
+}
+
 export function getMultiplierBreakdown(state: GameState): MultiplierBreakdown {
   const prestigeMultiplier = 1 + state.prestigePoints * PRESTIGE_BONUS_PER_POINT;
+  const staffMultiplier = calcStaffProductionMultiplier(state);
+  const researchMultiplier = calcResearchMultiplier(state);
+  const regionMultiplier = calcRegionMultiplier(state);
   const upgradeMultipliers: Array<{ id: UpgradeId; name: string; factor: number }> = [];
-  let totalMultiplier = prestigeMultiplier;
+  let totalMultiplier =
+    prestigeMultiplier * staffMultiplier * researchMultiplier * regionMultiplier;
 
   for (const u of UPGRADES) {
     if (state.upgrades[u.id] && u.type !== 'click') {
@@ -180,6 +343,9 @@ export function getMultiplierBreakdown(state: GameState): MultiplierBreakdown {
 
   return {
     prestigeMultiplier,
+    staffMultiplier,
+    researchMultiplier,
+    regionMultiplier,
     upgradeMultipliers,
     totalMultiplier,
   };
@@ -195,7 +361,7 @@ export function getBusinessManagerMultiplier(
 ): number {
   const st = state.businesses[businessId];
   if (!st || st.owned <= 0) return 1;
-  return state.managers[businessId] ? MANAGER_INCOME_MULTIPLIER : 1;
+  return state.managers[businessId] ? getEffectiveManagerMultiplier(state) : 1;
 }
 
 export function calcBusinessBasePerSecond(state: GameState, businessId: BusinessId): number {
@@ -209,19 +375,39 @@ export function calcBusinessPerSecond(state: GameState, businessId: BusinessId):
   return calcBusinessBasePerSecond(state, businessId) * getGlobalMultiplier(state);
 }
 
+export function calcTreasuryPerSecond(state: GameState): number {
+  const principal = state.treasuryInvested ?? 0;
+  if (principal <= 0) return 0;
+  const boost = state.research?.quant_finance ? 1.25 : 1;
+  return principal * TREASURY_YIELD_RATE * boost;
+}
+
 export function calcTotalPerSecond(state: GameState): number {
   let baseTotal = 0;
   for (const b of BUSINESSES) {
     baseTotal += calcBusinessBasePerSecond(state, b.id);
   }
-  return baseTotal * getGlobalMultiplier(state);
+  return baseTotal * getGlobalMultiplier(state) + calcTreasuryPerSecond(state);
+}
+
+export function calcResearchPerSecond(state: GameState): number {
+  const anyOwned = BUSINESSES.some((b) => state.businesses[b.id].owned > 0);
+  const researchers = state.staff?.researchers ?? 0;
+  if (!anyOwned && researchers <= 0) return 0;
+  const trainingScale = 1 + (state.staff?.trainingLevel ?? 0) * 0.15;
+  const baseFromBusinesses = anyOwned ? 0.01 : 0; // 0.6 RP/min starter lab output
+  const fromResearchers = researchers * 0.05 * trainingScale; // 3.0 RP/min per researcher
+  const researchBoost = state.research?.autonomous_core ? 2 : 1;
+  return (baseFromBusinesses + fromResearchers) * researchBoost;
 }
 
 export function calcClickValue(state: GameState): number {
   let baseClick = 1;
   if (state.upgrades.clicker1) baseClick += UPGRADE_MAP.clicker1.value;
   if (state.upgrades.clicker2) baseClick += UPGRADE_MAP.clicker2.value;
-  return baseClick * getGlobalMultiplier(state);
+  const executiveBonus = 1 + (state.staff?.executives ?? 0) * 0.05;
+  const leanClickBonus = state.research?.lean_ops ? 1.1 : 1;
+  return baseClick * executiveBonus * leanClickBonus * getGlobalMultiplier(state);
 }
 
 export function calcBusinessCost(
@@ -352,10 +538,217 @@ export function toggleManager(state: GameState, businessId: BusinessId): GameSta
   };
 }
 
+// Milestone 2: Staff & Training
+export function calcStaffHireCost(role: StaffRole, currentCount: number): number {
+  const cfg = STAFF_ROLE_MAP[role];
+  if (!cfg) return 0;
+  return Math.floor(cfg.baseCost * Math.pow(cfg.costGrowth, currentCount));
+}
+
+export function hireStaff(state: GameState, role: StaffRole): GameState | null {
+  const cfg = STAFF_ROLE_MAP[role];
+  if (!cfg) return null;
+  const current = state.staff[role];
+  if (current >= cfg.maxCount) return null;
+  const cost = calcStaffHireCost(role, current);
+  if (state.money < cost) return null;
+
+  return {
+    ...state,
+    money: state.money - cost,
+    staff: {
+      ...state.staff,
+      [role]: current + 1,
+    },
+  };
+}
+
+export function calcStaffTrainingCost(currentLevel: number): number {
+  return Math.floor(2500 * Math.pow(4, currentLevel));
+}
+
+export function trainStaff(state: GameState): GameState | null {
+  if (state.staff.trainingLevel >= MAX_STAFF_TRAINING_LEVEL) return null;
+  const totalHeadcount =
+    state.staff.workers + state.staff.researchers + state.staff.executives;
+  if (totalHeadcount <= 0) return null;
+  const cost = calcStaffTrainingCost(state.staff.trainingLevel);
+  if (state.money < cost) return null;
+
+  return {
+    ...state,
+    money: state.money - cost,
+    staff: {
+      ...state.staff,
+      trainingLevel: state.staff.trainingLevel + 1,
+    },
+  };
+}
+
+// Milestone 2: Research Tree
+export function isResearchUnlocked(state: GameState, id: ResearchId): boolean {
+  const cfg = RESEARCH_MAP[id];
+  if (!cfg) return false;
+  return cfg.requires.every((req) => state.research[req]);
+}
+
+export function buyResearch(state: GameState, id: ResearchId): GameState | null {
+  const cfg = RESEARCH_MAP[id];
+  if (!cfg) return null;
+  if (state.research[id]) return null;
+  if (!isResearchUnlocked(state, id)) return null;
+  if (state.researchPoints < cfg.costRP) return null;
+
+  return {
+    ...state,
+    researchPoints: state.researchPoints - cfg.costRP,
+    research: {
+      ...state.research,
+      [id]: true,
+    },
+  };
+}
+
+// Milestone 2: Global Expansion
+export function calcExpansionDiscount(state: GameState): number {
+  const execDiscount = Math.min(0.25, (state.staff?.executives ?? 0) * 0.01);
+  const researchDiscount = state.research?.global_logistics ? 0.1 : 0;
+  return Math.min(0.35, execDiscount + researchDiscount);
+}
+
+export function getRegionNextCost(
+  state: GameState,
+  regionId: RegionId
+): { cash: number; rp: number; nextProgress: number; isUnlock: boolean } | null {
+  const cfg = REGION_MAP[regionId];
+  if (!cfg) return null;
+  const current = state.regions[regionId] ?? 0;
+  if (current >= 100) return null;
+
+  const discount = 1 - calcExpansionDiscount(state);
+  const isUnlock = current === 0;
+  const rawCash = isUnlock ? cfg.unlockCostCash : cfg.stepCostCash;
+  const rawRP = isUnlock ? cfg.unlockCostRP : cfg.stepCostRP;
+
+  return {
+    cash: Math.floor(rawCash * discount),
+    rp: Math.max(1, Math.floor(rawRP * discount)),
+    nextProgress: Math.min(100, current + 25),
+    isUnlock,
+  };
+}
+
+export function expandRegion(state: GameState, regionId: RegionId): GameState | null {
+  const next = getRegionNextCost(state, regionId);
+  if (!next) return null;
+  if (state.money < next.cash || state.researchPoints < next.rp) return null;
+
+  return {
+    ...state,
+    money: state.money - next.cash,
+    researchPoints: state.researchPoints - next.rp,
+    regions: {
+      ...state.regions,
+      [regionId]: next.nextProgress,
+    },
+  };
+}
+
+// Milestone 2: Finance Treasury Bonds
+export function investTreasury(state: GameState, amount: number): GameState | null {
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const deposit = Math.min(state.money, amount);
+  if (deposit < 1) return null;
+
+  return {
+    ...state,
+    money: state.money - deposit,
+    treasuryInvested: state.treasuryInvested + deposit,
+  };
+}
+
+export function withdrawTreasury(state: GameState, amount: number): GameState | null {
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const withdraw = Math.min(state.treasuryInvested, amount);
+  if (withdraw <= 0) return null;
+
+  return {
+    ...state,
+    money: state.money + withdraw,
+    treasuryInvested: state.treasuryInvested - withdraw,
+  };
+}
+
+// Milestone 2: Valuation, Empire Level, and Market Rivals
+export function calcAssetValuation(state: GameState): number {
+  let businessAssets = 0;
+  for (const b of BUSINESSES) {
+    const owned = state.businesses[b.id].owned;
+    if (owned > 0) {
+      businessAssets += calcBusinessCost(b.id, 0, owned) * 0.7;
+    }
+  }
+  return businessAssets + (state.treasuryInvested ?? 0);
+}
+
+export function calcNetWorth(state: GameState): number {
+  return state.money + calcAssetValuation(state);
+}
+
+export function calcEmpireLevel(state: GameState): EmpireLevelInfo {
+  const unlockedRegions = REGIONS.filter((r) => (state.regions[r.id] ?? 0) > 0).length;
+  const researchCount = RESEARCH_NODES.filter((r) => state.research[r.id]).length;
+  const staffCount = state.staff.workers + state.staff.researchers + state.staff.executives;
+
+  const earnedScore =
+    state.lifetimeAllTimeEarned > 0 ? Math.log10(1 + state.lifetimeAllTimeEarned) * 140 : 0;
+  const currentXp = Math.floor(
+    earnedScore + unlockedRegions * 80 + researchCount * 110 + staffCount * 20
+  );
+
+  const level = Math.max(1, Math.min(100, 1 + Math.floor(currentXp / 250)));
+  const levelFloor = (level - 1) * 250;
+  const nextLevelXp = level * 250;
+  const progress = level >= 100 ? 1 : Math.min(1, Math.max(0, (currentXp - levelFloor) / 250));
+
+  const title =
+    level >= 40
+      ? 'Global Hegemon'
+      : level >= 25
+      ? 'Industry Titan'
+      : level >= 15
+      ? 'Capital Magnate'
+      : level >= 6
+      ? 'Growth Executive'
+      : 'Venture Founder';
+
+  return { level, progress, currentXp, nextLevelXp, title };
+}
+
+export function claimRivalMilestone(state: GameState, rivalId: RivalId): GameState | null {
+  const cfg = RIVAL_MAP[rivalId];
+  if (!cfg) return null;
+  if (state.rivalsDefeated[rivalId]) return null;
+  if (calcNetWorth(state) < cfg.targetNetWorth) return null;
+
+  return {
+    ...state,
+    money: state.money + cfg.rewardCash,
+    lifetimeEarned: state.lifetimeEarned + cfg.rewardCash,
+    lifetimeAllTimeEarned: state.lifetimeAllTimeEarned + cfg.rewardCash,
+    researchPoints: state.researchPoints + cfg.rewardRP,
+    rivalsDefeated: {
+      ...state.rivalsDefeated,
+      [rivalId]: true,
+    },
+  };
+}
+
 export function tickGame(state: GameState, dtSeconds: number): GameState {
   if (!Number.isFinite(dtSeconds) || dtSeconds <= 0) return state;
   const clampedDt = Math.min(dtSeconds, 60);
   const earned = calcTotalPerSecond(state) * clampedDt;
+  const earnedRP = calcResearchPerSecond(state) * clampedDt;
 
   return {
     ...state,
@@ -363,6 +756,7 @@ export function tickGame(state: GameState, dtSeconds: number): GameState {
     lifetimeEarned: state.lifetimeEarned + earned,
     lifetimeAllTimeEarned: state.lifetimeAllTimeEarned + earned,
     playTimeSeconds: state.playTimeSeconds + clampedDt,
+    researchPoints: state.researchPoints + earnedRP,
   };
 }
 
@@ -415,6 +809,12 @@ export function performPrestige(
       upgrades: createEmptyUpgrades(),
       managers: createEmptyManagers(),
       offlineEarnings: 0,
+      researchPoints: 0,
+      staff: createEmptyStaff(),
+      research: createEmptyResearch(),
+      regions: createInitialRegions(),
+      treasuryInvested: 0,
+      rivalsDefeated: { ...state.rivalsDefeated },
     },
   };
 }

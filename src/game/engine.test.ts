@@ -4,20 +4,33 @@ import { BUSINESSES, OFFLINE_CAP_SECONDS, UPGRADES } from './data';
 import {
   applyClick,
   buyBusiness,
+  buyResearch,
   buyUpgrade,
   calcBusinessCost,
   calcBusinessPerSecond,
   calcClickValue,
+  calcEmpireLevel,
   calcMaxAffordableQuantity,
+  calcNetWorth,
+  calcResearchPerSecond,
   calcTotalPerSecond,
+  calcTreasuryPerSecond,
+  claimRivalMilestone,
   createInitialGameState,
+  expandRegion,
   formatMoney,
+  getEffectiveManagerMultiplier,
   getGlobalMultiplier,
+  getOfflineRateFactor,
+  hireStaff,
+  investTreasury,
   performPrestige,
   previewPrestige,
   sanitizeLoadedState,
   tickGame,
   toggleManager,
+  trainStaff,
+  withdrawTreasury,
 } from './engine';
 
 test('initial state initializes all 9 businesses, 9 managers, and 7 upgrades cleanly', () => {
@@ -217,4 +230,80 @@ test('formatMoney formats small, integer, and tiered values cleanly', () => {
   assert.equal(formatMoney(15), '$15');
   assert.equal(formatMoney(1500), '$1.50K');
   assert.equal(formatMoney(12460000000), '$12.5B');
+});
+
+test('Milestone 2: corporate staff hiring & training boost business production, RP rate, and click value', () => {
+  let state = createInitialGameState(1000);
+  assert.equal(trainStaff(state), null); // cannot train with 0 headcount
+
+  state = { ...state, money: 50000, lifetimeEarned: 50000 };
+  state = buyBusiness(state, 'newsstand', 1)!.state; // $1/s base
+  const baseRate = calcTotalPerSecond(state);
+  assert.equal(baseRate, 1);
+  assert.equal(calcResearchPerSecond(state), 0.01);
+
+  state = hireStaff(state, 'workers')!;
+  assert.equal(state.staff.workers, 1);
+  assert.ok(Math.abs(calcTotalPerSecond(state) - 1.02) < 1e-9);
+
+  state = hireStaff(state, 'researchers')!;
+  assert.equal(state.staff.researchers, 1);
+  assert.ok(Math.abs(calcResearchPerSecond(state) - 0.06) < 1e-9);
+
+  state = hireStaff(state, 'executives')!;
+  assert.equal(state.staff.executives, 1);
+  assert.ok(calcClickValue(state) > 1);
+
+  state = trainStaff(state)!;
+  assert.equal(state.staff.trainingLevel, 1);
+  assert.ok(calcTotalPerSecond(state) > 1.02);
+  assert.ok(calcResearchPerSecond(state) > 0.06);
+});
+
+test('Milestone 2: research tree enforces prerequisites and upgrades manager +25% to +35% and offline factor', () => {
+  let state = createInitialGameState(1000);
+  state = { ...state, money: 10000, lifetimeEarned: 10000, researchPoints: 500 };
+  state = buyBusiness(state, 'newsstand', 1)!.state;
+  state = toggleManager(state, 'newsstand')!;
+
+  assert.equal(getEffectiveManagerMultiplier(state), 1.25);
+  assert.equal(getOfflineRateFactor(state), 0.5);
+  assert.equal(buyResearch(state, 'lean_ops'), null); // locked without supply_chain
+
+  state = buyResearch(state, 'supply_chain')!;
+  state = buyResearch(state, 'lean_ops')!;
+  state = buyResearch(state, 'automation_ai')!;
+  state = buyResearch(state, 'quant_finance')!;
+
+  assert.equal(getEffectiveManagerMultiplier(state), 1.35);
+  assert.equal(getOfflineRateFactor(state), 0.6);
+  assert.ok(calcBusinessPerSecond(state, 'newsstand') > 1.35);
+});
+
+test('Milestone 2: global expansion, treasury bonds, market rivals, and empire level work end-to-end', () => {
+  let state = createInitialGameState(1000);
+  state = { ...state, money: 1e6, lifetimeEarned: 1e6, lifetimeAllTimeEarned: 1e6, researchPoints: 100 };
+
+  // Expand Europe (0 -> 25%)
+  state = expandRegion(state, 'europe')!;
+  assert.equal(state.regions.europe, 25);
+  assert.ok(Math.abs(getGlobalMultiplier(state) - 1.1) < 1e-9);
+
+  // Treasury deposit & yield & withdrawal
+  state = investTreasury(state, 10000)!;
+  assert.equal(state.treasuryInvested, 10000);
+  assert.equal(calcTreasuryPerSecond(state), 10);
+  assert.ok(calcNetWorth(state) >= 10000);
+
+  state = withdrawTreasury(state, 4000)!;
+  assert.equal(state.treasuryInvested, 6000);
+
+  // Rival milestone claimable when net worth >= target
+  assert.equal(claimRivalMilestone(state, 'titan'), null); // $15B target not met
+  const afterVertex = claimRivalMilestone(state, 'vertex')!; // $25K target met
+  assert.equal(afterVertex.rivalsDefeated.vertex, true);
+  assert.equal(claimRivalMilestone(afterVertex, 'vertex'), null); // no double claim
+
+  const levelInfo = calcEmpireLevel(afterVertex);
+  assert.ok(levelInfo.level >= 2);
 });

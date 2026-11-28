@@ -9,6 +9,8 @@ interface TopHudProps {
   offlineEarnings: number;
   prestigePoints: number;
   globalMultiplier: number;
+  researchPoints: number;
+  empireLevel: number;
   canPrestige: boolean;
   muted: boolean;
   savedNotice: boolean;
@@ -24,6 +26,8 @@ export function TopHud({
   offlineEarnings,
   prestigePoints,
   globalMultiplier,
+  researchPoints,
+  empireLevel,
   canPrestige,
   muted,
   savedNotice,
@@ -44,7 +48,7 @@ export function TopHud({
         </div>
 
         {/* Live Economic Telemetry */}
-        <div className="flex items-center gap-5 lg:gap-8 overflow-x-auto py-0.5">
+        <div className="flex items-center gap-5 lg:gap-7 overflow-x-auto py-0.5">
           <div className="flex flex-col">
             <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">Cash Balance</span>
             <span
@@ -70,10 +74,22 @@ export function TopHud({
           <div className="hidden sm:block h-7 w-px bg-slate-800 shrink-0" aria-hidden="true" />
 
           <div className="hidden sm:flex flex-col">
+            <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">Research</span>
+            <span
+              data-testid="hud-rp"
+              className="font-mono tabular-nums font-semibold text-sm lg:text-base text-sky-400 whitespace-nowrap"
+            >
+              {researchPoints.toFixed(1)} RP
+            </span>
+          </div>
+
+          <div className="hidden xl:block h-7 w-px bg-slate-800 shrink-0" aria-hidden="true" />
+
+          <div className="hidden xl:flex flex-col">
             <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">Offline Earned</span>
             <span
               data-testid="hud-offline"
-              className="font-mono tabular-nums font-semibold text-sm lg:text-base text-sky-400 whitespace-nowrap"
+              className="font-mono tabular-nums font-semibold text-sm lg:text-base text-slate-200 whitespace-nowrap"
             >
               +{formatMoney(offlineEarnings)}
             </span>
@@ -83,7 +99,7 @@ export function TopHud({
 
           <div className="hidden md:flex flex-col">
             <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">
-              Prestige ({globalMultiplier.toFixed(2)}x)
+              Lvl {empireLevel} · {globalMultiplier.toFixed(2)}x
             </span>
             <span
               data-testid="hud-prestige"
@@ -99,7 +115,7 @@ export function TopHud({
           <button
             type="button"
             onClick={onOpenPrestige}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
               canPrestige
                 ? 'bg-amber-400 text-slate-950 border-amber-300 hover:bg-amber-300'
                 : 'bg-[#131E33] text-slate-200 border-slate-700 hover:border-amber-400/60 hover:text-amber-300'
@@ -113,7 +129,7 @@ export function TopHud({
             type="button"
             onClick={onSave}
             aria-label="Save progress"
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-[#131E33] text-slate-200 border border-slate-700 hover:border-sky-400/60 hover:text-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-[#131E33] text-slate-200 border border-slate-700 hover:border-sky-400/60 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
           >
             <Save className="w-3.5 h-3.5" aria-hidden="true" />
             <span>{savedNotice ? 'Saved' : 'Save'}</span>
@@ -124,7 +140,7 @@ export function TopHud({
             onClick={onToggleMute}
             aria-label={muted ? 'Unmute sound effects' : 'Mute sound effects'}
             title={muted ? 'Unmute audio' : 'Mute audio'}
-            className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-[#131E33] text-slate-300 border border-slate-700 hover:border-slate-500 hover:text-white transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+            className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-[#131E33] text-slate-300 border border-slate-700 hover:border-slate-500 hover:text-white transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
           >
             {muted ? <VolumeX className="w-4 h-4" aria-hidden="true" /> : <Volume2 className="w-4 h-4" aria-hidden="true" />}
           </button>
@@ -133,7 +149,7 @@ export function TopHud({
             type="button"
             onClick={onOpenReset}
             aria-label="Reset empire"
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-rose-950/70 text-rose-200 border border-rose-800/70 hover:bg-rose-900/80 hover:border-rose-600 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-rose-950/70 text-rose-200 border border-rose-800/70 hover:bg-rose-900/80 hover:border-rose-600 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
           >
             <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Reset</span>
