@@ -1,6 +1,6 @@
 import React from 'react';
-import { ArrowUpRight, Coins, TrendingUp, X } from 'lucide-react';
-import { BUSINESSES } from '../game/data';
+import { ArrowUpRight, Coins, TrendingUp, X, Zap } from 'lucide-react';
+import { BUSINESSES, MARKET_EVENT_MAP } from '../game/data';
 import { formatDuration, formatMoney, formatRate, previewPrestige } from '../game/engine';
 import type { GameState } from '../game/types';
 import { SkylineBackdropSvg } from './Icons';
@@ -86,6 +86,34 @@ export function EmpireHero({
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
+        </div>
+      )}
+
+      {state.activeEvent && MARKET_EVENT_MAP[state.activeEvent.id] && (
+        <div
+          role="status"
+          data-testid="market-event-banner"
+          className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-amber-950/45 border border-amber-400/40 text-sm"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-amber-400/20 border border-amber-400/40 flex items-center justify-center text-amber-300 shrink-0">
+              <Zap className="w-4 h-4" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <div className="font-display font-bold text-amber-300 text-xs sm:text-sm">
+                Market Event: {MARKET_EVENT_MAP[state.activeEvent.id].name}
+              </div>
+              <p className="text-xs text-slate-200">
+                {MARKET_EVENT_MAP[state.activeEvent.id].desc}
+              </p>
+            </div>
+          </div>
+          <div
+            data-testid="market-event-timer"
+            className="font-mono tabular-nums text-xs font-bold text-amber-300 bg-[#0B1324] border border-amber-400/35 px-2.5 py-1 rounded-lg shrink-0"
+          >
+            {Math.ceil(state.activeEvent.remainingSeconds)}s left
+          </div>
         </div>
       )}
 

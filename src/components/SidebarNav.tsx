@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Award,
   BarChart3,
   Building2,
   FlaskConical,
@@ -23,6 +24,9 @@ interface SidebarNavProps {
   researchPoints: number;
   staffCount: number;
   unlockedRegionsCount: number;
+  readyAchievementsCount: number;
+  achievementsClaimedCount: number;
+  totalAchievementsCount: number;
 }
 
 const NAV_ITEMS: Array<{
@@ -37,6 +41,7 @@ const NAV_ITEMS: Array<{
   { id: 'research', label: 'Research', Icon: FlaskConical },
   { id: 'global', label: 'Global', Icon: Globe },
   { id: 'upgrades', label: 'Upgrades', Icon: Sparkles },
+  { id: 'achievements', label: 'Achievements', Icon: Award },
   { id: 'stats', label: 'Stats', Icon: BarChart3 },
 ];
 
@@ -52,6 +57,9 @@ export function SidebarNav({
   researchPoints,
   staffCount,
   unlockedRegionsCount,
+  readyAchievementsCount,
+  achievementsClaimedCount,
+  totalAchievementsCount,
 }: SidebarNavProps) {
   const [moreOpen, setMoreOpen] = useState(false);
 
@@ -64,6 +72,11 @@ export function SidebarNav({
       return affordableUpgradesCount > 0
         ? `${affordableUpgradesCount} ready`
         : `${boughtUpgradesCount}/${totalUpgradesCount}`;
+    }
+    if (id === 'achievements') {
+      return readyAchievementsCount > 0
+        ? `${readyAchievementsCount} ready`
+        : `${achievementsClaimedCount}/${totalAchievementsCount}`;
     }
     return null;
   };
@@ -79,7 +92,7 @@ export function SidebarNav({
   return (
     <>
       {/* Desktop Left Sidebar */}
-      <aside className="hidden lg:flex flex-col w-56 shrink-0 bg-[#0B1324] border-r border-slate-800/90 p-3 gap-1">
+      <aside className="hidden lg:flex flex-col w-60 shrink-0 bg-[#0B1324] border-r border-slate-800/90 p-3 gap-1">
         <div className="px-3 py-2 text-[11px] font-semibold text-slate-400 tracking-wide">
           Command Deck
         </div>
@@ -93,20 +106,21 @@ export function SidebarNav({
                 type="button"
                 onClick={() => onSelectTab(id)}
                 aria-current={active ? 'page' : undefined}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                   active
                     ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
                     : 'text-slate-300 border border-transparent hover:bg-[#131E33] hover:text-white'
                 }`}
               >
-                <span className="flex items-center gap-2.5">
+                <span className="flex items-center gap-2.5 min-w-0">
                   <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>{label}</span>
+                  <span className="truncate">{label}</span>
                 </span>
                 {meta !== null && (
                   <span
-                    className={`font-mono tabular-nums text-xs ${
-                      id === 'upgrades' && affordableUpgradesCount > 0
+                    className={`font-mono tabular-nums text-xs shrink-0 ${
+                      (id === 'upgrades' && affordableUpgradesCount > 0) ||
+                      (id === 'achievements' && readyAchievementsCount > 0)
                         ? 'text-emerald-400 font-bold'
                         : id === 'research' && researchPoints >= 10
                         ? 'text-sky-400 font-semibold'

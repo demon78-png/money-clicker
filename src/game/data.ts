@@ -1,7 +1,11 @@
 import type {
+  AchievementConfig,
+  AchievementId,
   BusinessConfig,
   BusinessId,
   GameState,
+  MarketEventConfig,
+  MarketEventId,
   RegionConfig,
   RegionId,
   ResearchConfig,
@@ -17,8 +21,8 @@ import type {
 export const SAVE_STORAGE_KEY = 'bizempire_v1';
 export const SAVE_BACKUP_KEY = 'bizempire_v1_backup';
 export const SAVE_OFFLINE_CHECKPOINT_KEY = 'bizempire_v1_offline_checkpoint';
-export const CURRENT_SAVE_VERSION = 3;
-export const SUPPORTED_SAVE_VERSIONS: readonly number[] = [1, 2, 3];
+export const CURRENT_SAVE_VERSION = 4;
+export const SUPPORTED_SAVE_VERSIONS: readonly number[] = [1, 2, 3, 4];
 export const COST_GROWTH_RATE = 1.15;
 export const MANAGER_INCOME_MULTIPLIER = 1.25;
 export const MANAGER_UPGRADED_MULTIPLIER = 1.35;
@@ -30,6 +34,11 @@ export const PRESTIGE_DIVISOR = 1e12;
 export const PRESTIGE_BONUS_PER_POINT = 0.25;
 // 0.005%/sec (0.30%/min, 18%/hr) safe fixed yield so bonds complement operations without exponential compounding exploits
 export const TREASURY_YIELD_RATE = 0.00005;
+// 0.008%/sec (0.48%/min) corporate loan interest rate — strictly higher than boosted bond yield to prevent risk-free arbitrage
+export const LOAN_INTEREST_RATE = 0.00008;
+export const ACHIEVEMENT_BONUS_PER_UNLOCK = 0.03;
+export const RIVAL_ACQUISITION_BONUS = 0.15;
+export const MARKET_EVENT_COOLDOWN_SECONDS = 45;
 export const MAX_STAFF_TRAINING_LEVEL = 5;
 
 export const BUSINESSES: readonly BusinessConfig[] = [
@@ -415,6 +424,166 @@ export const RIVAL_MAP: Record<RivalId, RivalConfig> = RIVALS.reduce(
     return acc;
   },
   {} as Record<RivalId, RivalConfig>
+);
+
+export const ACHIEVEMENTS: readonly AchievementConfig[] = [
+  {
+    id: 'first_dollar',
+    name: 'First Venture',
+    desc: 'Earn $100 all-time revenue across your empire.',
+    rewardCash: 100,
+    rewardRP: 2,
+    category: 'Operations',
+  },
+  {
+    id: 'click_centurion',
+    name: 'Hands-On Founder',
+    desc: 'Perform 100 manual empire clicks.',
+    rewardCash: 250,
+    rewardRP: 3,
+    category: 'Operations',
+  },
+  {
+    id: 'portfolio_builder',
+    name: 'Diversified Portfolio',
+    desc: 'Own 50 total business units simultaneously.',
+    rewardCash: 2500,
+    rewardRP: 5,
+    category: 'Operations',
+  },
+  {
+    id: 'manager_network',
+    name: 'Delegation Mastery',
+    desc: 'Assign 5 active Venture Managers at once.',
+    rewardCash: 5000,
+    rewardRP: 8,
+    category: 'Operations',
+  },
+  {
+    id: 'staff_director',
+    name: 'Corporate Employer',
+    desc: 'Hire 10 corporate team members across departments.',
+    rewardCash: 10000,
+    rewardRP: 10,
+    category: 'Empire',
+  },
+  {
+    id: 'tech_pioneer',
+    name: 'R&D Pioneer',
+    desc: 'Complete 3 Research technologies in a single run.',
+    rewardCash: 25000,
+    rewardRP: 15,
+    category: 'Empire',
+  },
+  {
+    id: 'bondholder',
+    name: 'Treasury Steward',
+    desc: 'Hold at least $10,000 invested in Treasury Bonds.',
+    rewardCash: 2000,
+    rewardRP: 6,
+    category: 'Finance',
+  },
+  {
+    id: 'debt_free_tycoon',
+    name: 'Creditworthy Capitalist',
+    desc: 'Borrow and repay a corporate credit facility in full.',
+    rewardCash: 5000,
+    rewardRP: 10,
+    category: 'Finance',
+  },
+  {
+    id: 'global_footprint',
+    name: 'Multinational Operator',
+    desc: 'Establish presence in at least 3 global regions.',
+    rewardCash: 50000,
+    rewardRP: 20,
+    category: 'Expansion',
+  },
+  {
+    id: 'rival_slayer',
+    name: 'Market Consolidator',
+    desc: 'Surpass 2 Rival Takeover Milestones.',
+    rewardCash: 250000,
+    rewardRP: 35,
+    category: 'Expansion',
+  },
+  {
+    id: 'millionaire_club',
+    name: 'Seven-Figure Empire',
+    desc: 'Reach $1,000,000 net worth.',
+    rewardCash: 100000,
+    rewardRP: 25,
+    category: 'Finance',
+  },
+  {
+    id: 'prestige_ascendant',
+    name: 'Prestige Ascendant',
+    desc: 'Complete at least 1 Prestige reset.',
+    rewardCash: 1000,
+    rewardRP: 15,
+    category: 'Empire',
+  },
+] as const;
+
+export const ACHIEVEMENT_MAP: Record<AchievementId, AchievementConfig> = ACHIEVEMENTS.reduce(
+  (acc, item) => {
+    acc[item.id] = item;
+    return acc;
+  },
+  {} as Record<AchievementId, AchievementConfig>
+);
+
+export const MARKET_EVENTS: readonly MarketEventConfig[] = [
+  {
+    id: 'retail_boom',
+    name: 'Consumer Demand Surge',
+    desc: '+50% output for Retail, Hospitality, and Services ventures.',
+    durationSeconds: 45,
+    affectedSectors: ['Retail', 'Hospitality', 'Services'],
+    sectorIncomeMultiplier: 1.5,
+  },
+  {
+    id: 'tech_rally',
+    name: 'AI & Aerospace Rally',
+    desc: '+60% output for Technology & Aerospace + 1.5x RP generation.',
+    durationSeconds: 45,
+    affectedSectors: ['Technology', 'Aerospace'],
+    sectorIncomeMultiplier: 1.6,
+    researchRateMultiplier: 1.5,
+  },
+  {
+    id: 'bull_market',
+    name: 'Capital Bull Run',
+    desc: '+40% Finance & Entertainment income + 1.5x Treasury bond yield.',
+    durationSeconds: 45,
+    affectedSectors: ['Finance', 'Entertainment'],
+    sectorIncomeMultiplier: 1.4,
+    treasuryMultiplier: 1.5,
+  },
+  {
+    id: 'click_frenzy',
+    name: 'Investor Roadshow',
+    desc: '2.5x manual click revenue for 30 seconds.',
+    durationSeconds: 30,
+    affectedSectors: [],
+    clickMultiplier: 2.5,
+  },
+  {
+    id: 'efficiency_wave',
+    name: 'Global Logistics Boom',
+    desc: '+25% revenue across all business operations.',
+    durationSeconds: 45,
+    affectedSectors: [],
+    globalIncomeMultiplier: 1.25,
+  },
+] as const;
+
+export const MARKET_EVENT_MAP: Record<MarketEventId, MarketEventConfig> = MARKET_EVENTS.reduce(
+  (acc, item) => {
+    acc[item.id] = item;
+    return acc;
+  },
+  {} as Record<MarketEventId, MarketEventConfig>
 );
 
 export function checkUpgradeUnlock(state: GameState, id: UpgradeId): boolean {

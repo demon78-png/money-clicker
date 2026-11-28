@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AchievementsPanel } from './components/AchievementsPanel';
 import { BusinessGrid } from './components/BusinessGrid';
 import { EmployeesPanel } from './components/EmployeesPanel';
 import { EmpireHero } from './components/EmpireHero';
@@ -12,6 +13,8 @@ import { StatsPanel } from './components/StatsPanel';
 import { TopHud } from './components/TopHud';
 import { UpgradesPanel } from './components/UpgradesPanel';
 import {
+  ACHIEVEMENTS,
+  ACHIEVEMENT_MAP,
   BUSINESSES,
   BUSINESS_MAP,
   REGIONS,
@@ -23,7 +26,9 @@ import {
   UPGRADE_MAP,
 } from './game/data';
 import {
+  acquireRival,
   applyClick,
+  borrowLoan,
   buyBusiness,
   buyResearch,
   buyUpgrade,
@@ -31,6 +36,8 @@ import {
   calcEmpireLevel,
   calcNetWorth,
   calcTotalPerSecond,
+  claimAchievement,
+  claimAllEligibleAchievements,
   claimRivalMilestone,
   createInitialGameState,
   expandRegion,
@@ -38,9 +45,11 @@ import {
   getGlobalMultiplier,
   hireStaff,
   investTreasury,
+  isAchievementEligible,
   isUpgradeUnlocked,
   performPrestige,
   previewPrestige,
+  repayLoan,
   tickGame,
   toggleManager,
   trainStaff,
@@ -49,6 +58,7 @@ import {
 import { soundEngine } from './game/sound';
 import { loadSaveFromStorage, resetGameStorage, saveGameToStorage } from './game/storage';
 import type {
+  AchievementId,
   BusinessId,
   FinancePoint,
   GameState,
@@ -366,6 +376,72 @@ export default function App() {
     [showToast]
   );
 
+  const handleAcquireRival = useCallback(
+    (id: RivalId) => {
+      const cfg = RIVAL_MAP[id];
+      const next = acquireRival(latestStateRef.current, id);
+      if (!next) return;
+      setGameState(next);
+      soundEngine.playPrestige();
+      particleRef.current?.spawnBurst(undefined, undefined, 24, '#38BDF8');
+      showToast(`Acquired ${cfg.name}! +15% permanent global output`);
+    },
+    [showToast]
+  );
+
+  const handleBorrowLoan = useCallback(
+    (amount: number) => {
+      const next = borrowLoan(latestStateRef.current, amount);
+      if (!next) return;
+      const borrowed = next.loanPrincipal - latestStateRef.current.loanPrincipal;
+      setGameState(next);
+      soundEngine.playBuy();
+      showToast(`Borrowed ${formatMoney(borrowed)} from Credit Facility`);
+    },
+    [showToast]
+  );
+
+  const handleRepayLoan = useCallback(
+    (amount: number) => {
+      const prevLoan = latestStateRef.current.loanPrincipal;
+      const next = repayLoan(latestStateRef.current, amount);
+      if (!next) return;
+      const repaid = prevLoan - next.loanPrincipal;
+      setGameState(next);
+      soundEngine.playUpgrade();
+      showToast(
+        next.loanPrincipal === 0
+          ? `Loan repaid in full (${formatMoney(repaid)})!`
+          : `Repaid ${formatMoney(repaid)} toward corporate loan`
+      );
+    },
+    [showToast]
+  );
+
+  const handleClaimAchievement = useCallback(
+    (id: AchievementId) => {
+      const cfg = ACHIEVEMENT_MAP[id];
+      const next = claimAchievement(latestStateRef.current, id);
+      if (!next) return;
+      setGameState(next);
+      soundEngine.playUpgrade();
+      particleRef.current?.spawnBurst(undefined, undefined, 16, '#FBBF24');
+      showToast(`Achievement unlocked: ${cfg.name} (+3% global output)`);
+    },
+    [showToast]
+  );
+
+  const handleClaimAllAchievements = useCallback(() => {
+    const res = claimAllEligibleAchievements(latestStateRef.current);
+    if (!res) return;
+    setGameState(res.state);
+    soundEngine.playPrestige();
+    particleRef.current?.spawnBurst(undefined, undefined, 24, '#FBBF24');
+    showToast(
+      `Claimed ${res.claimed.length} achievement${res.claimed.length > 1 ? 's' : ''}!`
+    );
+  }, [showToast]);
+
   const handleConfirmPrestige = useCallback(() => {
     const res = performPrestige(latestStateRef.current, Date.now());
     if (!res) return;
@@ -430,6 +506,17 @@ export default function App() {
     () => REGIONS.filter((r) => (gameState.regions[r.id] ?? 0) > 0).length,
     [gameState.regions]
   );
+  const achievementsClaimedCount = useMemo(
+    () => ACHIEVEMENTS.filter((a) => gameState.achievements[a.id]).length,
+    [gameState.achievements]
+  );
+  const readyAchievementsCount = useMemo(
+    () =>
+      ACHIEVEMENTS.filter(
+        (a) => !gameState.achievements[a.id] && isAchievementEligible(gameState, a.id)
+      ).length,
+    [gameState]
+  );
 
   return (
     <div className="min-h-screen flex flex-col bg-[#070D19] text-slate-100">
@@ -463,6 +550,9 @@ export default function App() {
           researchPoints={gameState.researchPoints}
           staffCount={totalStaffCount}
           unlockedRegionsCount={unlockedRegionsCount}
+          readyAchievementsCount={readyAchievementsCount}
+          achievementsClaimedCount={achievementsClaimedCount}
+          totalAchievementsCount={ACHIEVEMENTS.length}
         />
 
         <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 space-y-8">
@@ -542,6 +632,8 @@ export default function App() {
               history={financeHistory}
               onInvestTreasury={handleInvestTreasury}
               onWithdrawTreasury={handleWithdrawTreasury}
+              onBorrowLoan={handleBorrowLoan}
+              onRepayLoan={handleRepayLoan}
             />
           )}
 
@@ -554,11 +646,20 @@ export default function App() {
               state={gameState}
               onExpandRegion={handleExpandRegion}
               onClaimRival={handleClaimRival}
+              onAcquireRival={handleAcquireRival}
             />
           )}
 
           {activeTab === 'upgrades' && (
             <UpgradesPanel state={gameState} onBuyUpgrade={handleBuyUpgrade} />
+          )}
+
+          {activeTab === 'achievements' && (
+            <AchievementsPanel
+              state={gameState}
+              onClaimAchievement={handleClaimAchievement}
+              onClaimAllAchievements={handleClaimAllAchievements}
+            />
           )}
 
           {activeTab === 'stats' && <StatsPanel state={gameState} />}

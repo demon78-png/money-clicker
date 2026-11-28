@@ -38,6 +38,27 @@ export type RivalId = 'vertex' | 'apex' | 'global_corp' | 'titan';
 
 export type StaffRole = 'workers' | 'researchers' | 'executives';
 
+export type AchievementId =
+  | 'first_dollar'
+  | 'click_centurion'
+  | 'portfolio_builder'
+  | 'manager_network'
+  | 'staff_director'
+  | 'tech_pioneer'
+  | 'bondholder'
+  | 'debt_free_tycoon'
+  | 'global_footprint'
+  | 'rival_slayer'
+  | 'millionaire_club'
+  | 'prestige_ascendant';
+
+export type MarketEventId =
+  | 'retail_boom'
+  | 'tech_rally'
+  | 'bull_market'
+  | 'click_frenzy'
+  | 'efficiency_wave';
+
 export type NavTab =
   | 'dashboard'
   | 'businesses'
@@ -46,6 +67,7 @@ export type NavTab =
   | 'research'
   | 'global'
   | 'upgrades'
+  | 'achievements'
   | 'stats';
 
 export interface BusinessConfig {
@@ -127,6 +149,33 @@ export interface RivalConfig {
   rewardRP: number;
 }
 
+export interface AchievementConfig {
+  id: AchievementId;
+  name: string;
+  desc: string;
+  rewardCash: number;
+  rewardRP: number;
+  category: 'Operations' | 'Finance' | 'Expansion' | 'Empire';
+}
+
+export interface MarketEventConfig {
+  id: MarketEventId;
+  name: string;
+  desc: string;
+  durationSeconds: number;
+  affectedSectors: string[];
+  sectorIncomeMultiplier?: number;
+  globalIncomeMultiplier?: number;
+  clickMultiplier?: number;
+  treasuryMultiplier?: number;
+  researchRateMultiplier?: number;
+}
+
+export interface ActiveMarketEvent {
+  id: MarketEventId;
+  remainingSeconds: number;
+}
+
 export interface GameState {
   saveVersion: number;
   money: number;
@@ -148,6 +197,13 @@ export interface GameState {
   regions: Record<RegionId, number>;
   treasuryInvested: number;
   rivalsDefeated: Record<RivalId, boolean>;
+  // Milestone 3 fields
+  loanPrincipal: number;
+  totalLoansRepaid: number;
+  achievements: Record<AchievementId, boolean>;
+  rivalsAcquired: Record<RivalId, boolean>;
+  activeEvent: ActiveMarketEvent | null;
+  eventCooldownSeconds: number;
 }
 
 export interface MultiplierBreakdown {
@@ -155,6 +211,8 @@ export interface MultiplierBreakdown {
   staffMultiplier: number;
   researchMultiplier: number;
   regionMultiplier: number;
+  achievementMultiplier: number;
+  acquisitionMultiplier: number;
   upgradeMultipliers: Array<{ id: UpgradeId; name: string; factor: number }>;
   totalMultiplier: number;
 }

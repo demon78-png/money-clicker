@@ -1,10 +1,17 @@
 import {
+  ACHIEVEMENTS,
+  ACHIEVEMENT_BONUS_PER_UNLOCK,
+  ACHIEVEMENT_MAP,
   BUSINESSES,
   BUSINESS_MAP,
   COST_GROWTH_RATE,
   CURRENT_SAVE_VERSION,
+  LOAN_INTEREST_RATE,
   MANAGER_INCOME_MULTIPLIER,
   MANAGER_UPGRADED_MULTIPLIER,
+  MARKET_EVENTS,
+  MARKET_EVENT_COOLDOWN_SECONDS,
+  MARKET_EVENT_MAP,
   MAX_STAFF_TRAINING_LEVEL,
   OFFLINE_CAP_SECONDS,
   OFFLINE_QUANT_RATE_FACTOR,
@@ -16,6 +23,7 @@ import {
   RESEARCH_MAP,
   RESEARCH_NODES,
   RIVALS,
+  RIVAL_ACQUISITION_BONUS,
   RIVAL_MAP,
   STAFF_ROLES,
   STAFF_ROLE_MAP,
@@ -25,10 +33,13 @@ import {
   checkUpgradeUnlock,
 } from './data';
 import type {
+  AchievementId,
+  ActiveMarketEvent,
   BusinessId,
   BusinessState,
   EmpireLevelInfo,
   GameState,
+  MarketEventId,
   MultiplierBreakdown,
   PrestigePreview,
   RegionId,
@@ -96,6 +107,14 @@ export function createEmptyRivals(): Record<RivalId, boolean> {
   return map;
 }
 
+export function createEmptyAchievements(): Record<AchievementId, boolean> {
+  const map = {} as Record<AchievementId, boolean>;
+  for (const ach of ACHIEVEMENTS) {
+    map[ach.id] = false;
+  }
+  return map;
+}
+
 export function createInitialGameState(now = Date.now()): GameState {
   return {
     saveVersion: CURRENT_SAVE_VERSION,
@@ -117,6 +136,12 @@ export function createInitialGameState(now = Date.now()): GameState {
     regions: createInitialRegions(),
     treasuryInvested: 0,
     rivalsDefeated: createEmptyRivals(),
+    loanPrincipal: 0,
+    totalLoansRepaid: 0,
+    achievements: createEmptyAchievements(),
+    rivalsAcquired: createEmptyRivals(),
+    activeEvent: null,
+    eventCooldownSeconds: MARKET_EVENT_COOLDOWN_SECONDS,
   };
 }
 
@@ -218,6 +243,47 @@ export function sanitizeLoadedState(
     rivalsDefeated[rv.id] = rawRivals[rv.id] === true;
   }
 
+  const rivalsAcquired = createEmptyRivals();
+  const rawRivalsAcquired = (record.rivalsAcquired && typeof record.rivalsAcquired === 'object'
+    ? record.rivalsAcquired
+    : {}) as Record<string, unknown>;
+  for (const rv of RIVALS) {
+    rivalsAcquired[rv.id] = rivalsDefeated[rv.id] && rawRivalsAcquired[rv.id] === true;
+  }
+
+  const achievements = createEmptyAchievements();
+  const rawAchievements = (record.achievements && typeof record.achievements === 'object'
+    ? record.achievements
+    : {}) as Record<string, unknown>;
+  for (const ach of ACHIEVEMENTS) {
+    achievements[ach.id] = rawAchievements[ach.id] === true;
+  }
+
+  let activeEvent: ActiveMarketEvent | null = null;
+  if (record.activeEvent && typeof record.activeEvent === 'object') {
+    const rawEv = record.activeEvent as Record<string, unknown>;
+    const evId = rawEv.id;
+    const rem = rawEv.remainingSeconds;
+    if (
+      typeof evId === 'string' &&
+      evId in MARKET_EVENT_MAP &&
+      typeof rem === 'number' &&
+      Number.isFinite(rem) &&
+      rem > 0
+    ) {
+      const cfg = MARKET_EVENT_MAP[evId as MarketEventId];
+      activeEvent = {
+        id: evId as MarketEventId,
+        remainingSeconds: Math.min(cfg.durationSeconds, rem),
+      };
+    }
+  }
+
+  const eventCooldownSeconds = safeNonNegNumber(
+    record.eventCooldownSeconds,
+    MARKET_EVENT_COOLDOWN_SECONDS
+  );
+
   const money = safeNonNegNumber(record.money, 0);
   const prestigePoints = Math.floor(safeNonNegNumber(record.prestigePoints, 0));
   const totalPrestiges = Math.floor(safeNonNegNumber(record.totalPrestiges, 0));
@@ -230,6 +296,8 @@ export function sanitizeLoadedState(
   const playTimeSeconds = safeNonNegNumber(record.playTimeSeconds, 0);
   const researchPoints = safeNonNegNumber(record.researchPoints, 0);
   const treasuryInvested = safeNonNegNumber(record.treasuryInvested, 0);
+  const loanPrincipal = safeNonNegNumber(record.loanPrincipal, 0);
+  const totalLoansRepaid = Math.floor(safeNonNegNumber(record.totalLoansRepaid, 0));
 
   const rawLastSave =
     typeof record.lastSave === 'number' &&
@@ -259,20 +327,38 @@ export function sanitizeLoadedState(
     regions,
     treasuryInvested,
     rivalsDefeated,
+    loanPrincipal,
+    totalLoansRepaid,
+    achievements,
+    rivalsAcquired,
+    activeEvent,
+    eventCooldownSeconds,
   };
 
   const diffSeconds = Math.max(0, (now - rawLastSave) / 1000);
   const cappedSeconds = Math.min(diffSeconds, OFFLINE_CAP_SECONDS);
   const offlineRate = getOfflineRateFactor(hydrated);
   const perSecond = calcTotalPerSecond(hydrated);
-  const offlineEarned = cappedSeconds * perSecond * offlineRate;
+  const grossOfflineEarned = cappedSeconds * perSecond * offlineRate;
+  const offlineInterest = hydrated.loanPrincipal * LOAN_INTEREST_RATE * cappedSeconds;
+  const netDelta = grossOfflineEarned - offlineInterest;
+  const offlineEarned = netDelta > 0 ? netDelta : 0;
   const offlineRP = cappedSeconds * calcResearchPerSecond(hydrated) * offlineRate;
 
-  if (offlineEarned > 0) {
-    hydrated.money += offlineEarned;
-    hydrated.lifetimeEarned += offlineEarned;
-    hydrated.lifetimeAllTimeEarned += offlineEarned;
-    hydrated.offlineEarnings = offlineEarned;
+  if (netDelta >= 0 && netDelta > 0) {
+    hydrated.money += netDelta;
+    hydrated.lifetimeEarned += netDelta;
+    hydrated.lifetimeAllTimeEarned += netDelta;
+    hydrated.offlineEarnings = netDelta;
+  } else if (netDelta < 0) {
+    const shortfall = -netDelta;
+    const paidFromCash = Math.min(hydrated.money, shortfall);
+    hydrated.money = Math.max(0, hydrated.money - paidFromCash);
+    const unpaid = Math.max(0, shortfall - paidFromCash);
+    const nextLoan = hydrated.loanPrincipal + unpaid;
+    hydrated.loanPrincipal = Number.isFinite(nextLoan)
+      ? Math.min(MAX_SAFE_FINITE_MONEY, nextLoan)
+      : MAX_SAFE_FINITE_MONEY;
   }
   if (offlineRP > 0) {
     hydrated.researchPoints += offlineRP;
@@ -325,14 +411,75 @@ export function calcRegionMultiplier(state: GameState): number {
   return 1 + bonus;
 }
 
+export function calcAchievementMultiplier(state: GameState): number {
+  let unlocked = 0;
+  for (const ach of ACHIEVEMENTS) {
+    if (state.achievements?.[ach.id]) {
+      unlocked++;
+    }
+  }
+  return 1 + unlocked * ACHIEVEMENT_BONUS_PER_UNLOCK;
+}
+
+export function calcRivalAcquisitionMultiplier(state: GameState): number {
+  let acquired = 0;
+  for (const rv of RIVALS) {
+    if (state.rivalsAcquired?.[rv.id]) {
+      acquired++;
+    }
+  }
+  return 1 + acquired * RIVAL_ACQUISITION_BONUS;
+}
+
+export function getActiveEventBusinessMultiplier(
+  state: GameState,
+  businessId: BusinessId
+): number {
+  const active = state.activeEvent;
+  if (!active || active.remainingSeconds <= 0) return 1;
+  const cfg = MARKET_EVENT_MAP[active.id];
+  if (!cfg) return 1;
+  let mult = cfg.globalIncomeMultiplier ?? 1;
+  const biz = BUSINESS_MAP[businessId];
+  if (biz && cfg.sectorIncomeMultiplier && cfg.affectedSectors.includes(biz.sector)) {
+    mult *= cfg.sectorIncomeMultiplier;
+  }
+  return mult;
+}
+
+export function getActiveEventClickMultiplier(state: GameState): number {
+  const active = state.activeEvent;
+  if (!active || active.remainingSeconds <= 0) return 1;
+  return MARKET_EVENT_MAP[active.id]?.clickMultiplier ?? 1;
+}
+
+export function getActiveEventTreasuryMultiplier(state: GameState): number {
+  const active = state.activeEvent;
+  if (!active || active.remainingSeconds <= 0) return 1;
+  return MARKET_EVENT_MAP[active.id]?.treasuryMultiplier ?? 1;
+}
+
+export function getActiveEventResearchMultiplier(state: GameState): number {
+  const active = state.activeEvent;
+  if (!active || active.remainingSeconds <= 0) return 1;
+  return MARKET_EVENT_MAP[active.id]?.researchRateMultiplier ?? 1;
+}
+
 export function getMultiplierBreakdown(state: GameState): MultiplierBreakdown {
   const prestigeMultiplier = 1 + state.prestigePoints * PRESTIGE_BONUS_PER_POINT;
   const staffMultiplier = calcStaffProductionMultiplier(state);
   const researchMultiplier = calcResearchMultiplier(state);
   const regionMultiplier = calcRegionMultiplier(state);
+  const achievementMultiplier = calcAchievementMultiplier(state);
+  const acquisitionMultiplier = calcRivalAcquisitionMultiplier(state);
   const upgradeMultipliers: Array<{ id: UpgradeId; name: string; factor: number }> = [];
   let totalMultiplier =
-    prestigeMultiplier * staffMultiplier * researchMultiplier * regionMultiplier;
+    prestigeMultiplier *
+    staffMultiplier *
+    researchMultiplier *
+    regionMultiplier *
+    achievementMultiplier *
+    acquisitionMultiplier;
 
   for (const u of UPGRADES) {
     if (state.upgrades[u.id] && u.type !== 'click') {
@@ -346,6 +493,8 @@ export function getMultiplierBreakdown(state: GameState): MultiplierBreakdown {
     staffMultiplier,
     researchMultiplier,
     regionMultiplier,
+    achievementMultiplier,
+    acquisitionMultiplier,
     upgradeMultipliers,
     totalMultiplier,
   };
@@ -368,7 +517,13 @@ export function calcBusinessBasePerSecond(state: GameState, businessId: Business
   const cfg = BUSINESS_MAP[businessId];
   const st = state.businesses[businessId];
   if (!cfg || !st || st.owned <= 0) return 0;
-  return st.owned * cfg.basePS * st.level * getBusinessManagerMultiplier(state, businessId);
+  return (
+    st.owned *
+    cfg.basePS *
+    st.level *
+    getBusinessManagerMultiplier(state, businessId) *
+    getActiveEventBusinessMultiplier(state, businessId)
+  );
 }
 
 export function calcBusinessPerSecond(state: GameState, businessId: BusinessId): number {
@@ -379,7 +534,8 @@ export function calcTreasuryPerSecond(state: GameState): number {
   const principal = state.treasuryInvested ?? 0;
   if (!Number.isFinite(principal) || principal <= 0) return 0;
   const boost = state.research?.quant_finance ? 1.25 : 1;
-  const rate = principal * TREASURY_YIELD_RATE * boost;
+  const rate =
+    principal * TREASURY_YIELD_RATE * boost * getActiveEventTreasuryMultiplier(state);
   return Number.isFinite(rate) ? rate : MAX_SAFE_FINITE_MONEY;
 }
 
@@ -399,7 +555,7 @@ export function calcResearchPerSecond(state: GameState): number {
   const baseFromBusinesses = anyOwned ? 0.01 : 0; // 0.6 RP/min starter lab output
   const fromResearchers = researchers * 0.05 * trainingScale; // 3.0 RP/min per researcher
   const researchBoost = state.research?.autonomous_core ? 2 : 1;
-  return (baseFromBusinesses + fromResearchers) * researchBoost;
+  return (baseFromBusinesses + fromResearchers) * researchBoost * getActiveEventResearchMultiplier(state);
 }
 
 export function calcClickValue(state: GameState): number {
@@ -409,7 +565,13 @@ export function calcClickValue(state: GameState): number {
   const trainingScale = 1 + (state.staff?.trainingLevel ?? 0) * 0.15;
   const executiveBonus = 1 + (state.staff?.executives ?? 0) * 0.05 * trainingScale;
   const leanClickBonus = state.research?.lean_ops ? 1.1 : 1;
-  return baseClick * executiveBonus * leanClickBonus * getGlobalMultiplier(state);
+  return (
+    baseClick *
+    executiveBonus *
+    leanClickBonus *
+    getActiveEventClickMultiplier(state) *
+    getGlobalMultiplier(state)
+  );
 }
 
 const MAX_SAFE_FINITE_MONEY = 1e300;
@@ -731,8 +893,179 @@ export function calcAssetValuation(state: GameState): number {
 }
 
 export function calcNetWorth(state: GameState): number {
-  const total = state.money + calcAssetValuation(state);
-  return Number.isFinite(total) ? total : MAX_SAFE_FINITE_MONEY;
+  const total = state.money + calcAssetValuation(state) - (state.loanPrincipal ?? 0);
+  if (!Number.isFinite(total)) return MAX_SAFE_FINITE_MONEY;
+  return Math.max(0, total);
+}
+
+// Milestone 3: Corporate Credit Facility / Loans
+export function calcCreditLimit(state: GameState): number {
+  const grossWorth = Math.max(0, state.money + calcAssetValuation(state));
+  if (!Number.isFinite(grossWorth)) return MAX_SAFE_FINITE_MONEY;
+  return Math.min(MAX_SAFE_FINITE_MONEY, Math.max(1000, Math.floor(grossWorth * 0.5)));
+}
+
+export function calcLoanInterestPerSecond(state: GameState): number {
+  const principal = state.loanPrincipal ?? 0;
+  if (!Number.isFinite(principal) || principal <= 0) return 0;
+  const rate = principal * LOAN_INTEREST_RATE;
+  return Number.isFinite(rate) ? rate : MAX_SAFE_FINITE_MONEY;
+}
+
+export function borrowLoan(state: GameState, amount: number): GameState | null {
+  if (!Number.isFinite(amount) || amount < 1) return null;
+  const currentLoan = state.loanPrincipal ?? 0;
+  const creditLimit = calcCreditLimit(state);
+  if (currentLoan + amount > creditLimit + 1e-6) return null;
+  const draw = Math.min(amount, Math.max(0, creditLimit - currentLoan));
+  if (draw < 1) return null;
+  const nextMoney = state.money + draw;
+  const nextLoan = currentLoan + draw;
+  if (!Number.isFinite(nextMoney) || !Number.isFinite(nextLoan)) return null;
+
+  return {
+    ...state,
+    money: nextMoney,
+    loanPrincipal: nextLoan,
+  };
+}
+
+export function repayLoan(state: GameState, amount: number): GameState | null {
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const currentLoan = state.loanPrincipal ?? 0;
+  if (currentLoan <= 0 || state.money <= 0) return null;
+  if (amount > state.money + 1e-6 || amount > currentLoan + 1e-6) return null;
+
+  const payment = Math.min(amount, state.money, currentLoan);
+  if (payment <= 0) return null;
+
+  const rawRemaining = currentLoan - payment;
+  const paidInFull = rawRemaining <= 1e-6;
+
+  return {
+    ...state,
+    money: Math.max(0, state.money - payment),
+    loanPrincipal: paidInFull ? 0 : rawRemaining,
+    totalLoansRepaid: paidInFull ? (state.totalLoansRepaid ?? 0) + 1 : state.totalLoansRepaid ?? 0,
+  };
+}
+
+// Milestone 3: Achievements System
+export function isAchievementEligible(state: GameState, id: AchievementId): boolean {
+  switch (id) {
+    case 'first_dollar':
+      return state.lifetimeAllTimeEarned >= 100;
+    case 'click_centurion':
+      return state.totalClicks >= 100;
+    case 'portfolio_builder': {
+      const totalUnits = BUSINESSES.reduce((sum, b) => sum + state.businesses[b.id].owned, 0);
+      return totalUnits >= 50;
+    }
+    case 'manager_network': {
+      const activeMgrs = BUSINESSES.filter((b) => state.managers[b.id]).length;
+      return activeMgrs >= 5;
+    }
+    case 'staff_director': {
+      const totalStaff =
+        state.staff.workers + state.staff.researchers + state.staff.executives;
+      return totalStaff >= 10;
+    }
+    case 'tech_pioneer': {
+      const techCount = RESEARCH_NODES.filter((n) => state.research[n.id]).length;
+      return techCount >= 3;
+    }
+    case 'bondholder':
+      return state.treasuryInvested >= 10000;
+    case 'debt_free_tycoon':
+      return (state.totalLoansRepaid ?? 0) >= 1;
+    case 'global_footprint': {
+      const unlockedRegions = REGIONS.filter((r) => (state.regions[r.id] ?? 0) > 0).length;
+      return unlockedRegions >= 3;
+    }
+    case 'rival_slayer': {
+      const defeatedCount = RIVALS.filter((r) => state.rivalsDefeated[r.id]).length;
+      return defeatedCount >= 2;
+    }
+    case 'millionaire_club':
+      return calcNetWorth(state) >= 1_000_000;
+    case 'prestige_ascendant':
+      return state.totalPrestiges >= 1;
+    default:
+      return false;
+  }
+}
+
+export function claimAchievement(state: GameState, id: AchievementId): GameState | null {
+  const cfg = ACHIEVEMENT_MAP[id];
+  if (!cfg) return null;
+  if (state.achievements?.[id]) return null;
+  if (!isAchievementEligible(state, id)) return null;
+
+  return {
+    ...state,
+    money: state.money + cfg.rewardCash,
+    lifetimeEarned: state.lifetimeEarned + cfg.rewardCash,
+    lifetimeAllTimeEarned: state.lifetimeAllTimeEarned + cfg.rewardCash,
+    researchPoints: state.researchPoints + cfg.rewardRP,
+    achievements: {
+      ...state.achievements,
+      [id]: true,
+    },
+  };
+}
+
+export function claimAllEligibleAchievements(
+  state: GameState
+): { state: GameState; claimed: AchievementId[] } | null {
+  let next = state;
+  const claimed: AchievementId[] = [];
+  for (const ach of ACHIEVEMENTS) {
+    const updated = claimAchievement(next, ach.id);
+    if (updated) {
+      next = updated;
+      claimed.push(ach.id);
+    }
+  }
+  if (claimed.length === 0) return null;
+  return { state: next, claimed };
+}
+
+// Milestone 3: Dynamic Market Events & Competitor Acquisitions
+export function triggerMarketEvent(state: GameState, id: MarketEventId): GameState | null {
+  const cfg = MARKET_EVENT_MAP[id];
+  if (!cfg) return null;
+  return {
+    ...state,
+    activeEvent: {
+      id,
+      remainingSeconds: cfg.durationSeconds,
+    },
+    eventCooldownSeconds: MARKET_EVENT_COOLDOWN_SECONDS,
+  };
+}
+
+export function getRivalBuyoutCost(rivalId: RivalId): number {
+  const cfg = RIVAL_MAP[rivalId];
+  if (!cfg) return 0;
+  return Math.floor(cfg.targetNetWorth * 0.4);
+}
+
+export function acquireRival(state: GameState, rivalId: RivalId): GameState | null {
+  const cfg = RIVAL_MAP[rivalId];
+  if (!cfg) return null;
+  if (!state.rivalsDefeated[rivalId]) return null;
+  if (state.rivalsAcquired?.[rivalId]) return null;
+  const cost = getRivalBuyoutCost(rivalId);
+  if (state.money < cost) return null;
+
+  return {
+    ...state,
+    money: state.money - cost,
+    rivalsAcquired: {
+      ...state.rivalsAcquired,
+      [rivalId]: true,
+    },
+  };
 }
 
 export function calcEmpireLevel(state: GameState): EmpireLevelInfo {
@@ -788,20 +1121,74 @@ export function tickGame(state: GameState, dtSeconds: number): GameState {
   if (!Number.isFinite(dtSeconds) || dtSeconds <= 0) return state;
   const clampedDt = Math.min(dtSeconds, 60);
   const rawEarned = calcTotalPerSecond(state) * clampedDt;
-  const earned = Number.isFinite(rawEarned) && rawEarned > 0 ? rawEarned : 0;
+  const grossEarned = Number.isFinite(rawEarned) && rawEarned > 0 ? rawEarned : 0;
+  const rawInterest = calcLoanInterestPerSecond(state) * clampedDt;
+  const interest = Number.isFinite(rawInterest) && rawInterest > 0 ? rawInterest : 0;
+  const netDelta = grossEarned - interest;
+
   const rawEarnedRP = calcResearchPerSecond(state) * clampedDt;
   const earnedRP = Number.isFinite(rawEarnedRP) && rawEarnedRP > 0 ? rawEarnedRP : 0;
 
   const clampMoney = (v: number) =>
-    !Number.isFinite(v) ? MAX_SAFE_FINITE_MONEY : Math.min(MAX_SAFE_FINITE_MONEY, v);
+    !Number.isFinite(v) ? MAX_SAFE_FINITE_MONEY : Math.min(MAX_SAFE_FINITE_MONEY, Math.max(0, v));
+
+  let nextMoney = state.money;
+  let nextLoanPrincipal = state.loanPrincipal ?? 0;
+  let nextLifetimeEarned = state.lifetimeEarned;
+  let nextLifetimeAllTime = state.lifetimeAllTimeEarned;
+
+  if (netDelta >= 0) {
+    nextMoney = clampMoney(nextMoney + netDelta);
+    nextLifetimeEarned = clampMoney(nextLifetimeEarned + netDelta);
+    nextLifetimeAllTime = clampMoney(nextLifetimeAllTime + netDelta);
+  } else {
+    const shortfall = -netDelta;
+    const paidFromCash = Math.min(nextMoney, shortfall);
+    nextMoney = clampMoney(nextMoney - paidFromCash);
+    const unpaid = Math.max(0, shortfall - paidFromCash);
+    nextLoanPrincipal = clampMoney(nextLoanPrincipal + unpaid);
+  }
+
+  let nextActiveEvent: ActiveMarketEvent | null = state.activeEvent;
+  let nextCooldown = state.eventCooldownSeconds ?? MARKET_EVENT_COOLDOWN_SECONDS;
+
+  if (nextActiveEvent) {
+    const remaining = nextActiveEvent.remainingSeconds - clampedDt;
+    if (remaining <= 0) {
+      nextActiveEvent = null;
+      nextCooldown = MARKET_EVENT_COOLDOWN_SECONDS;
+    } else {
+      nextActiveEvent = {
+        ...nextActiveEvent,
+        remainingSeconds: remaining,
+      };
+    }
+  } else {
+    const hasBusiness = BUSINESSES.some((b) => state.businesses[b.id].owned > 0);
+    if (hasBusiness) {
+      nextCooldown -= clampedDt;
+      if (nextCooldown <= 0) {
+        const idx = Math.floor(state.playTimeSeconds / 15) % MARKET_EVENTS.length;
+        const cfg = MARKET_EVENTS[idx];
+        nextActiveEvent = {
+          id: cfg.id,
+          remainingSeconds: cfg.durationSeconds,
+        };
+        nextCooldown = MARKET_EVENT_COOLDOWN_SECONDS;
+      }
+    }
+  }
 
   return {
     ...state,
-    money: clampMoney(state.money + earned),
-    lifetimeEarned: clampMoney(state.lifetimeEarned + earned),
-    lifetimeAllTimeEarned: clampMoney(state.lifetimeAllTimeEarned + earned),
+    money: nextMoney,
+    loanPrincipal: nextLoanPrincipal,
+    lifetimeEarned: nextLifetimeEarned,
+    lifetimeAllTimeEarned: nextLifetimeAllTime,
     playTimeSeconds: state.playTimeSeconds + clampedDt,
     researchPoints: clampMoney(state.researchPoints + earnedRP),
+    activeEvent: nextActiveEvent,
+    eventCooldownSeconds: nextCooldown,
   };
 }
 
@@ -860,6 +1247,12 @@ export function performPrestige(
       regions: createInitialRegions(),
       treasuryInvested: 0,
       rivalsDefeated: { ...state.rivalsDefeated },
+      loanPrincipal: 0,
+      totalLoansRepaid: state.totalLoansRepaid ?? 0,
+      achievements: { ...state.achievements },
+      rivalsAcquired: createEmptyRivals(),
+      activeEvent: null,
+      eventCooldownSeconds: MARKET_EVENT_COOLDOWN_SECONDS,
     },
   };
 }

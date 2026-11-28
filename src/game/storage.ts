@@ -1,6 +1,10 @@
 import {
+  ACHIEVEMENTS,
   BUSINESSES,
   CURRENT_SAVE_VERSION,
+  LOAN_INTEREST_RATE,
+  MARKET_EVENT_COOLDOWN_SECONDS,
+  MARKET_EVENT_MAP,
   MAX_STAFF_TRAINING_LEVEL,
   OFFLINE_CAP_SECONDS,
   REGIONS,
@@ -16,17 +20,19 @@ import {
 import {
   calcResearchPerSecond,
   calcTotalPerSecond,
+  createEmptyAchievements,
   createEmptyRivals,
   createInitialGameState,
   getOfflineRateFactor,
 } from './engine';
 import type {
+  ActiveMarketEvent,
   BusinessId,
   BusinessState,
   GameState,
+  MarketEventId,
   RegionId,
   ResearchId,
-  RivalId,
   SaveLoadResult,
   StaffState,
   StorageLike,
@@ -160,6 +166,40 @@ export function parseAndValidateSave(
   if (parsed.rivalsDefeated !== undefined && !isPlainObject(parsed.rivalsDefeated)) {
     return { ok: false, reason: 'corrupt_fields' };
   }
+  if (parsed.loanPrincipal !== undefined && !isValidNonNegNumber(parsed.loanPrincipal)) {
+    return { ok: false, reason: 'corrupt_fields' };
+  }
+  if (parsed.totalLoansRepaid !== undefined && !isValidNonNegNumber(parsed.totalLoansRepaid)) {
+    return { ok: false, reason: 'corrupt_fields' };
+  }
+  if (parsed.achievements !== undefined && !isPlainObject(parsed.achievements)) {
+    return { ok: false, reason: 'corrupt_fields' };
+  }
+  if (parsed.rivalsAcquired !== undefined && !isPlainObject(parsed.rivalsAcquired)) {
+    return { ok: false, reason: 'corrupt_fields' };
+  }
+  if (
+    parsed.eventCooldownSeconds !== undefined &&
+    !isValidNonNegNumber(parsed.eventCooldownSeconds)
+  ) {
+    return { ok: false, reason: 'corrupt_fields' };
+  }
+  if (parsed.activeEvent !== undefined && parsed.activeEvent !== null) {
+    if (!isPlainObject(parsed.activeEvent)) {
+      return { ok: false, reason: 'corrupt_fields' };
+    }
+    const evId = parsed.activeEvent.id;
+    const rem = parsed.activeEvent.remainingSeconds;
+    if (
+      typeof evId !== 'string' ||
+      !(evId in MARKET_EVENT_MAP) ||
+      typeof rem !== 'number' ||
+      !Number.isFinite(rem) ||
+      rem < 0
+    ) {
+      return { ok: false, reason: 'corrupt_fields' };
+    }
+  }
 
   const businesses = {} as Record<BusinessId, BusinessState>;
   const rawBiz = isPlainObject(parsed.businesses) ? parsed.businesses : {};
@@ -248,6 +288,31 @@ export function parseAndValidateSave(
     rivalsDefeated[rv.id] = rawRivals[rv.id] === true;
   }
 
+  const rivalsAcquired = createEmptyRivals();
+  const rawRivalsAcquired = isPlainObject(parsed.rivalsAcquired) ? parsed.rivalsAcquired : {};
+  for (const rv of RIVALS) {
+    rivalsAcquired[rv.id] = rivalsDefeated[rv.id] && rawRivalsAcquired[rv.id] === true;
+  }
+
+  const achievements = createEmptyAchievements();
+  const rawAchievements = isPlainObject(parsed.achievements) ? parsed.achievements : {};
+  for (const ach of ACHIEVEMENTS) {
+    achievements[ach.id] = rawAchievements[ach.id] === true;
+  }
+
+  let activeEvent: ActiveMarketEvent | null = null;
+  if (isPlainObject(parsed.activeEvent)) {
+    const evId = parsed.activeEvent.id as MarketEventId;
+    const rem = parsed.activeEvent.remainingSeconds as number;
+    const cfg = MARKET_EVENT_MAP[evId];
+    if (cfg && rem > 0) {
+      activeEvent = {
+        id: evId,
+        remainingSeconds: Math.min(cfg.durationSeconds, rem),
+      };
+    }
+  }
+
   const money = safeOptionalNonNegNumber(parsed.money, 0);
   const prestigePoints = Math.floor(safeOptionalNonNegNumber(parsed.prestigePoints, 0));
   const totalPrestiges = Math.floor(safeOptionalNonNegNumber(parsed.totalPrestiges, 0));
@@ -260,6 +325,12 @@ export function parseAndValidateSave(
   const playTimeSeconds = safeOptionalNonNegNumber(parsed.playTimeSeconds, 0);
   const researchPoints = safeOptionalNonNegNumber(parsed.researchPoints, 0);
   const treasuryInvested = safeOptionalNonNegNumber(parsed.treasuryInvested, 0);
+  const loanPrincipal = safeOptionalNonNegNumber(parsed.loanPrincipal, 0);
+  const totalLoansRepaid = Math.floor(safeOptionalNonNegNumber(parsed.totalLoansRepaid, 0));
+  const eventCooldownSeconds = safeOptionalNonNegNumber(
+    parsed.eventCooldownSeconds,
+    MARKET_EVENT_COOLDOWN_SECONDS
+  );
 
   // Guard against missing, non-numeric, negative, or future timestamps
   const hasValidLastSave =
@@ -295,20 +366,35 @@ export function parseAndValidateSave(
     regions,
     treasuryInvested,
     rivalsDefeated,
+    loanPrincipal,
+    totalLoansRepaid,
+    achievements,
+    rivalsAcquired,
+    activeEvent,
+    eventCooldownSeconds,
   };
 
   const diffSeconds = Math.max(0, (now - effectiveLastSave) / 1000);
   const cappedSeconds = Math.min(diffSeconds, OFFLINE_CAP_SECONDS);
   const offlineRate = getOfflineRateFactor(baseState);
   const perSecond = calcTotalPerSecond(baseState);
-  const offlineEarned = cappedSeconds * perSecond * offlineRate;
+  const grossOfflineEarned = cappedSeconds * perSecond * offlineRate;
+  const offlineInterest = baseState.loanPrincipal * LOAN_INTEREST_RATE * cappedSeconds;
+  const netDelta = grossOfflineEarned - offlineInterest;
+  const offlineEarned = netDelta > 0 ? netDelta : 0;
   const offlineRP = cappedSeconds * calcResearchPerSecond(baseState) * offlineRate;
 
-  if (offlineEarned > 0) {
-    baseState.money += offlineEarned;
-    baseState.lifetimeEarned += offlineEarned;
-    baseState.lifetimeAllTimeEarned += offlineEarned;
-    baseState.offlineEarnings = offlineEarned;
+  if (netDelta >= 0 && netDelta > 0) {
+    baseState.money += netDelta;
+    baseState.lifetimeEarned += netDelta;
+    baseState.lifetimeAllTimeEarned += netDelta;
+    baseState.offlineEarnings = netDelta;
+  } else if (netDelta < 0) {
+    const shortfall = -netDelta;
+    const paidFromCash = Math.min(baseState.money, shortfall);
+    baseState.money = Math.max(0, baseState.money - paidFromCash);
+    const unpaid = Math.max(0, shortfall - paidFromCash);
+    baseState.loanPrincipal = Math.min(1e300, baseState.loanPrincipal + unpaid);
   }
   if (offlineRP > 0) {
     baseState.researchPoints += offlineRP;

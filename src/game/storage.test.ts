@@ -2,13 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CURRENT_SAVE_VERSION,
+  LOAN_INTEREST_RATE,
   OFFLINE_CAP_SECONDS,
   OFFLINE_RATE_FACTOR,
   SAVE_BACKUP_KEY,
   SAVE_OFFLINE_CHECKPOINT_KEY,
   SAVE_STORAGE_KEY,
 } from './data';
-import { buyBusiness, calcBusinessPerSecond, createInitialGameState, toggleManager } from './engine';
+import {
+  borrowLoan,
+  buyBusiness,
+  calcBusinessPerSecond,
+  createInitialGameState,
+  toggleManager,
+  triggerMarketEvent,
+} from './engine';
 import { loadSaveFromStorage, resetGameStorage, saveGameToStorage } from './storage';
 import type { StorageLike } from './types';
 
@@ -427,3 +435,96 @@ test('Milestone 2 Stabilization: full v3 round-trip preserves staff, research, r
   assert.equal(secondLoad.state.money, firstLoad.state.money);
   assert.equal(secondLoad.state.researchPoints, firstLoad.state.researchPoints);
 });
+
+test('Milestone 3: migrates v1, v2, and v3 saves to v4 safely without losing progress', () => {
+  const v3Raw = JSON.stringify({
+    saveVersion: 3,
+    money: 12000,
+    prestigePoints: 2,
+    totalPrestiges: 1,
+    lifetimeEarned: 12000,
+    lifetimeAllTimeEarned: 5e12,
+    totalClicks: 75,
+    playTimeSeconds: 900,
+    lastSave: 5000,
+    businesses: { lemonade: { owned: 12, level: 2 } },
+    upgrades: { clicker1: true },
+    managers: { lemonade: true },
+    researchPoints: 30,
+    staff: { workers: 2, researchers: 1, executives: 1, trainingLevel: 1 },
+    research: { supply_chain: true },
+    regions: { north_america: 100, europe: 50 },
+    treasuryInvested: 5000,
+    rivalsDefeated: { vertex: true },
+  });
+
+  const storage = createMemoryStorage({ [SAVE_STORAGE_KEY]: v3Raw });
+  const migrated = loadSaveFromStorage(storage, 5000);
+  assert.equal(migrated.status, 'migrated');
+  assert.equal(migrated.state.saveVersion, CURRENT_SAVE_VERSION);
+  assert.equal(migrated.state.money, 12000);
+  assert.equal(migrated.state.treasuryInvested, 5000);
+  assert.equal(migrated.state.rivalsDefeated.vertex, true);
+  assert.equal(migrated.state.loanPrincipal, 0);
+  assert.equal(migrated.state.totalLoansRepaid, 0);
+  assert.equal(migrated.state.achievements.first_dollar, false);
+  assert.equal(migrated.state.rivalsAcquired.vertex, false);
+  assert.equal(migrated.state.activeEvent, null);
+  assert.equal(storage.getItem(SAVE_BACKUP_KEY), v3Raw);
+});
+
+test('Milestone 3: v4 round-trip persists loans, achievements, rival acquisitions, active events, and offline loan interest', () => {
+  const storage = createMemoryStorage();
+  let state = createInitialGameState(0);
+  state = {
+    ...state,
+    money: 25000,
+    lifetimeEarned: 25000,
+    lifetimeAllTimeEarned: 25000,
+    totalLoansRepaid: 2,
+    rivalsDefeated: { ...state.rivalsDefeated, vertex: true },
+    rivalsAcquired: { ...state.rivalsAcquired, vertex: true },
+    achievements: { ...state.achievements, first_dollar: true, debt_free_tycoon: true },
+  };
+  state = borrowLoan(state, 1000)!;
+  state = triggerMarketEvent(state, 'efficiency_wave')!;
+
+  assert.equal(saveGameToStorage(storage, state, 0), true);
+
+  // Advance 1000s offline with $0 passive income and $1,000 loan -> interest = 1000 * LOAN_INTEREST_RATE * 1000 = $80
+  const expectedInterest = 1000 * LOAN_INTEREST_RATE * 1000;
+  const loaded = loadSaveFromStorage(storage, 1_000_000);
+  assert.equal(loaded.status, 'loaded');
+  assert.equal(loaded.state.saveVersion, 4);
+  assert.equal(loaded.offlineEarned, 0);
+  assert.ok(Math.abs(loaded.state.money - (26000 - expectedInterest)) < 1e-6);
+  assert.equal(loaded.state.loanPrincipal, 1000);
+  assert.equal(loaded.state.totalLoansRepaid, 2);
+  assert.equal(loaded.state.achievements.first_dollar, true);
+  assert.equal(loaded.state.achievements.debt_free_tycoon, true);
+  assert.equal(loaded.state.rivalsAcquired.vertex, true);
+  assert.equal(loaded.state.activeEvent?.id, 'efficiency_wave');
+
+  // Immediate reload must not apply duplicate offline interest
+  const reload = loadSaveFromStorage(storage, 1_000_000);
+  assert.equal(reload.state.money, loaded.state.money);
+  assert.equal(reload.state.loanPrincipal, loaded.state.loanPrincipal);
+
+  // Rejects corrupted Milestone 3 fields without overwriting primary save
+  const badVariants = [
+    { ...loaded.state, loanPrincipal: -50 },
+    { ...loaded.state, totalLoansRepaid: -2 },
+    { ...loaded.state, achievements: ['first_dollar'] },
+    { ...loaded.state, activeEvent: { id: 'nonexistent', remainingSeconds: 10 } },
+    { ...loaded.state, activeEvent: { id: 'retail_boom', remainingSeconds: -5 } },
+  ];
+  for (const variant of badVariants) {
+    const rawBad = JSON.stringify(variant);
+    const badStorage = createMemoryStorage({ [SAVE_STORAGE_KEY]: rawBad });
+    const res = loadSaveFromStorage(badStorage, 2_000_000);
+    assert.equal(res.status, 'corrupted');
+    assert.equal(res.allowAutoPersist, false);
+    assert.equal(badStorage.getItem(SAVE_STORAGE_KEY), rawBad);
+  }
+});
+

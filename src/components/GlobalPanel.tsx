@@ -1,13 +1,15 @@
 import React, { useState } from 'react';
-import { Check, Globe, Lock, Trophy } from 'lucide-react';
-import { REGIONS, REGION_MAP, RIVALS } from '../game/data';
+import { Briefcase, Check, Globe, Lock, Trophy } from 'lucide-react';
+import { REGIONS, REGION_MAP, RIVALS, RIVAL_ACQUISITION_BONUS } from '../game/data';
 import {
   calcEmpireLevel,
   calcExpansionDiscount,
   calcNetWorth,
   calcRegionMultiplier,
+  calcRivalAcquisitionMultiplier,
   formatMoney,
   getRegionNextCost,
+  getRivalBuyoutCost,
 } from '../game/engine';
 import type { GameState, RegionId, RivalId } from '../game/types';
 
@@ -15,6 +17,7 @@ interface GlobalPanelProps {
   state: GameState;
   onExpandRegion: (id: RegionId) => void;
   onClaimRival: (id: RivalId) => void;
+  onAcquireRival: (id: RivalId) => void;
 }
 
 const MAP_HUBS: Array<{ id: RegionId; x: number; y: number; short: string }> = [
@@ -26,10 +29,16 @@ const MAP_HUBS: Array<{ id: RegionId; x: number; y: number; short: string }> = [
   { id: 'oceania', x: 485, y: 205, short: 'OCE' },
 ];
 
-export function GlobalPanel({ state, onExpandRegion, onClaimRival }: GlobalPanelProps) {
+export function GlobalPanel({
+  state,
+  onExpandRegion,
+  onClaimRival,
+  onAcquireRival,
+}: GlobalPanelProps) {
   const [selectedRegion, setSelectedRegion] = useState<RegionId>('europe');
 
   const regionMult = calcRegionMultiplier(state);
+  const acquisitionMult = calcRivalAcquisitionMultiplier(state);
   const netWorth = calcNetWorth(state);
   const empireLevel = calcEmpireLevel(state);
   const discountPct = Math.round(calcExpansionDiscount(state) * 100);
@@ -317,10 +326,10 @@ export function GlobalPanel({ state, onExpandRegion, onClaimRival }: GlobalPanel
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-display font-bold text-sm text-slate-100">
-                Market Competitors & Takeover Milestones
+                Market Competitors & Strategic Buyouts
               </h3>
               <p className="text-[11px] text-slate-400">
-                Fixed net-worth takeover milestones (static corporate targets, not live AI competitors).
+                Surpass rival milestones, then acquire their operations for +{Math.round(RIVAL_ACQUISITION_BONUS * 100)}% permanent global output each (active: {acquisitionMult.toFixed(2)}x).
               </p>
             </div>
             <span className="font-mono tabular-nums text-xs text-slate-400">
@@ -331,8 +340,36 @@ export function GlobalPanel({ state, onExpandRegion, onClaimRival }: GlobalPanel
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {RIVALS.map((rival) => {
               const claimed = state.rivalsDefeated[rival.id];
+              const acquired = state.rivalsAcquired[rival.id];
               const surpassed = netWorth >= rival.targetNetWorth;
               const pct = Math.min(100, (netWorth / rival.targetNetWorth) * 100);
+              const buyoutCost = getRivalBuyoutCost(rival.id);
+              const canAcquire = claimed && !acquired && state.money >= buyoutCost;
+
+              const threat = acquired
+                ? {
+                    label: 'Acquired',
+                    cls: 'bg-sky-500/15 text-sky-300 border-sky-500/35',
+                  }
+                : claimed || surpassed
+                ? {
+                    label: 'Surpassed',
+                    cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35',
+                  }
+                : pct < 25
+                ? {
+                    label: 'Threat: High',
+                    cls: 'bg-rose-500/15 text-rose-300 border-rose-500/35',
+                  }
+                : pct < 75
+                ? {
+                    label: 'Threat: Medium',
+                    cls: 'bg-amber-500/15 text-amber-300 border-amber-500/35',
+                  }
+                : {
+                    label: 'Threat: Low',
+                    cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35',
+                  };
 
               return (
                 <article
@@ -342,13 +379,21 @@ export function GlobalPanel({ state, onExpandRegion, onClaimRival }: GlobalPanel
                 >
                   <div className="space-y-1.5">
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <h4 className="font-display font-bold text-sm text-slate-100">
-                          {rival.name}
-                        </h4>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h4 className="font-display font-bold text-sm text-slate-100">
+                            {rival.name}
+                          </h4>
+                          <span
+                            data-testid={`rival-threat-${rival.id}`}
+                            className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold whitespace-nowrap ${threat.cls}`}
+                          >
+                            {threat.label}
+                          </span>
+                        </div>
                         <div className="text-[11px] text-slate-400">{rival.sector}</div>
                       </div>
-                      <span className="font-mono tabular-nums text-xs font-bold text-amber-400">
+                      <span className="font-mono tabular-nums text-xs font-bold text-amber-400 shrink-0">
                         {formatMoney(rival.targetNetWorth)}
                       </span>
                     </div>
@@ -367,35 +412,56 @@ export function GlobalPanel({ state, onExpandRegion, onClaimRival }: GlobalPanel
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => onClaimRival(rival.id)}
-                    disabled={claimed || !surpassed}
-                    className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
-                      claimed
-                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 cursor-default'
-                        : surpassed
-                        ? 'bg-amber-400 text-slate-950 hover:bg-amber-300 cursor-pointer'
-                        : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                    }`}
-                  >
-                    {claimed ? (
-                      <>
-                        <Trophy className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Surpassed</span>
-                      </>
-                    ) : surpassed ? (
-                      <>
-                        <Trophy className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Claim Takeover Bonus</span>
-                      </>
-                    ) : (
-                      <>
-                        <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>{pct.toFixed(0)}% of Target</span>
-                      </>
-                    )}
-                  </button>
+                  {!claimed ? (
+                    <button
+                      type="button"
+                      data-testid={`claim-rival-${rival.id}`}
+                      onClick={() => onClaimRival(rival.id)}
+                      disabled={!surpassed}
+                      className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
+                        surpassed
+                          ? 'bg-amber-400 text-slate-950 hover:bg-amber-300 cursor-pointer'
+                          : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                      }`}
+                    >
+                      {surpassed ? (
+                        <>
+                          <Trophy className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Claim Takeover Bonus</span>
+                        </>
+                      ) : (
+                        <>
+                          <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{pct.toFixed(0)}% of Target</span>
+                        </>
+                      )}
+                    </button>
+                  ) : acquired ? (
+                    <div
+                      data-testid={`rival-acquired-badge-${rival.id}`}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-sky-500/15 text-sky-300 border border-sky-500/35"
+                    >
+                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Acquired (+15% Output)</span>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid={`acquire-rival-${rival.id}`}
+                      onClick={() => onAcquireRival(rival.id)}
+                      disabled={!canAcquire}
+                      className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
+                        canAcquire
+                          ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400 cursor-pointer'
+                          : 'bg-slate-800 text-slate-400 border border-slate-700 cursor-not-allowed'
+                      }`}
+                    >
+                      <Briefcase className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>
+                        Acquire Competitor ({formatMoney(buyoutCost)} · +15%)
+                      </span>
+                    </button>
+                  )}
                 </article>
               );
             })}

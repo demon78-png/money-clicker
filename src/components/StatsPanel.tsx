@@ -1,5 +1,5 @@
 import React from 'react';
-import { BUSINESSES, UPGRADES } from '../game/data';
+import { BUSINESSES, MARKET_EVENT_MAP, UPGRADES } from '../game/data';
 import {
   calcBusinessPerSecond,
   calcClickValue,
@@ -27,6 +27,7 @@ export function StatsPanel({ state }: StatsPanelProps) {
   const totalUnits = BUSINESSES.reduce((sum, b) => sum + state.businesses[b.id].owned, 0);
   const activeManagers = BUSINESSES.filter((b) => state.managers[b.id]).length;
   const boughtUpgrades = UPGRADES.filter((u) => state.upgrades[u.id]).length;
+  const activeMarketEvent = state.activeEvent ? MARKET_EVENT_MAP[state.activeEvent.id] : null;
 
   const businessBreakdown = BUSINESSES.map((b) => {
     const rate = calcBusinessPerSecond(state, b.id);
@@ -46,7 +47,9 @@ export function StatsPanel({ state }: StatsPanelProps) {
     state.prestigePoints > 0 ||
     multipliers.staffMultiplier > 1 ||
     multipliers.researchMultiplier > 1 ||
-    multipliers.regionMultiplier > 1;
+    multipliers.regionMultiplier > 1 ||
+    multipliers.achievementMultiplier > 1 ||
+    multipliers.acquisitionMultiplier > 1;
 
   return (
     <section data-testid="stats-panel" className="space-y-6">
@@ -181,13 +184,27 @@ export function StatsPanel({ state }: StatsPanelProps) {
                 +{prestige.gainablePoints} PP
               </dd>
             </div>
+            <div className="flex items-center justify-between py-1.5 border-b border-slate-800/80">
+              <dt className="text-slate-400">Outstanding Loan Debt</dt>
+              <dd className="font-mono tabular-nums font-semibold text-rose-400">
+                {formatMoney(state.loanPrincipal)} ({state.totalLoansRepaid} repaid)
+              </dd>
+            </div>
+            <div className="flex items-center justify-between py-1.5 border-b border-slate-800/80">
+              <dt className="text-slate-400">Active Market Event</dt>
+              <dd className="font-mono tabular-nums font-semibold text-amber-300">
+                {activeMarketEvent
+                  ? `${activeMarketEvent.name} (${Math.ceil(state.activeEvent!.remainingSeconds)}s)`
+                  : 'None'}
+              </dd>
+            </div>
           </dl>
 
           <div className="pt-2 space-y-1.5">
             <div className="text-xs font-semibold text-slate-300">Active Multiplier Sources</div>
             {!hasAnyBonus ? (
               <p className="text-xs text-slate-400">
-                Base 1.00x rate active. Recruit staff, research tech, expand globally, or prestige to compound growth.
+                Base 1.00x rate active. Recruit staff, research tech, claim achievements, expand globally, or prestige to compound growth.
               </p>
             ) : (
               <ul className="space-y-1 text-xs">
@@ -213,6 +230,18 @@ export function StatsPanel({ state }: StatsPanelProps) {
                   <li className="flex items-center justify-between text-emerald-300">
                     <span>Global Expansion</span>
                     <span className="font-mono tabular-nums">{multipliers.regionMultiplier.toFixed(2)}x</span>
+                  </li>
+                )}
+                {multipliers.achievementMultiplier > 1 && (
+                  <li className="flex items-center justify-between text-amber-300">
+                    <span>Achievement Synergy</span>
+                    <span className="font-mono tabular-nums">{multipliers.achievementMultiplier.toFixed(2)}x</span>
+                  </li>
+                )}
+                {multipliers.acquisitionMultiplier > 1 && (
+                  <li className="flex items-center justify-between text-sky-300">
+                    <span>Competitor Acquisitions</span>
+                    <span className="font-mono tabular-nums">{multipliers.acquisitionMultiplier.toFixed(2)}x</span>
                   </li>
                 )}
                 {multipliers.upgradeMultipliers.map((m) => (

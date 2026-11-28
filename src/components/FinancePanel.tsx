@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
-import { ArrowDownRight, ArrowUpRight, Landmark } from 'lucide-react';
-import { BUSINESSES, TREASURY_YIELD_RATE } from '../game/data';
+import { ArrowDownRight, ArrowUpRight, CreditCard, Landmark } from 'lucide-react';
+import { BUSINESSES, LOAN_INTEREST_RATE, TREASURY_YIELD_RATE } from '../game/data';
 import {
   calcAssetValuation,
   calcBusinessPerSecond,
+  calcCreditLimit,
+  calcLoanInterestPerSecond,
   calcNetWorth,
   calcTotalPerSecond,
   calcTreasuryPerSecond,
@@ -17,6 +19,8 @@ interface FinancePanelProps {
   history: FinancePoint[];
   onInvestTreasury: (amount: number) => void;
   onWithdrawTreasury: (amount: number) => void;
+  onBorrowLoan: (amount: number) => void;
+  onRepayLoan: (amount: number) => void;
 }
 
 export function FinancePanel({
@@ -24,7 +28,10 @@ export function FinancePanel({
   history,
   onInvestTreasury,
   onWithdrawTreasury,
+  onBorrowLoan,
+  onRepayLoan,
 }: FinancePanelProps) {
+  const [subTab, setSubTab] = useState<'overview' | 'loans'>('overview');
   const [range, setRange] = useState<'recent' | 'all'>('recent');
 
   const assetValue = calcAssetValuation(state);
@@ -32,6 +39,10 @@ export function FinancePanel({
   const totalRate = calcTotalPerSecond(state);
   const treasuryRate = calcTreasuryPerSecond(state);
   const businessRate = Math.max(0, totalRate - treasuryRate);
+  const creditLimit = calcCreditLimit(state);
+  const availableCredit = Math.max(0, creditLimit - state.loanPrincipal);
+  const loanInterestPerSec = calcLoanInterestPerSecond(state);
+  const netCashFlow = totalRate - loanInterestPerSec;
 
   const visibleHistory = range === 'recent' ? history.slice(-24) : history;
 
@@ -70,24 +81,56 @@ export function FinancePanel({
 
   return (
     <section data-testid="finance-panel" className="space-y-6">
-      <div>
-        <h2 className="font-display font-bold text-lg text-slate-50">
-          Finance & Capital Treasury
-        </h2>
-        <p className="text-xs text-slate-400">
-          Live net worth telemetry, cash flow trajectory, and fixed-yield corporate bonds.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h2 className="font-display font-bold text-lg text-slate-50">
+            Finance & Capital Treasury
+          </h2>
+          <p className="text-xs text-slate-400">
+            Live net worth telemetry, fixed-yield corporate bonds, and corporate credit lines.
+          </p>
+        </div>
+
+        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#0B1324] border border-slate-800">
+          <button
+            type="button"
+            data-testid="finance-tab-overview"
+            onClick={() => setSubTab('overview')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              subTab === 'overview'
+                ? 'bg-sky-500 text-slate-950'
+                : 'text-slate-400 hover:text-slate-100'
+            }`}
+          >
+            Overview & Treasury
+          </button>
+          <button
+            type="button"
+            data-testid="finance-tab-loans"
+            onClick={() => setSubTab('loans')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              subTab === 'loans'
+                ? 'bg-sky-500 text-slate-950'
+                : 'text-slate-400 hover:text-slate-100'
+            }`}
+          >
+            Corporate Credit & Loans
+          </button>
+        </div>
       </div>
 
       {/* Primary KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="rounded-xl bg-[#111B2E] border border-slate-800 p-4 space-y-1">
           <div className="text-xs text-slate-400">Liquid Cash</div>
-          <div className="font-mono tabular-nums font-bold text-xl text-amber-400">
+          <div
+            data-testid="finance-cash"
+            className="font-mono tabular-nums font-bold text-xl text-amber-400"
+          >
             {formatMoney(state.money)}
           </div>
           <div className="text-[11px] text-slate-400 font-mono tabular-nums">
-            Available capital
+            Debt: {formatMoney(state.loanPrincipal)}
           </div>
         </div>
 
@@ -110,23 +153,180 @@ export function FinancePanel({
             {formatMoney(netWorth)}
           </div>
           <div className="text-[11px] text-slate-400 font-mono tabular-nums">
-            All-time earned: {formatMoney(state.lifetimeAllTimeEarned)}
+            Assets + Cash - Debt
           </div>
         </div>
 
         <div className="rounded-xl bg-[#111B2E] border border-slate-800 p-4 space-y-1">
-          <div className="text-xs text-slate-400">Combined Cash Flow</div>
-          <div className="font-mono tabular-nums font-bold text-xl text-emerald-400">
-            +{formatRate(totalRate)}
+          <div className="text-xs text-slate-400">Net Cash Flow</div>
+          <div
+            className={`font-mono tabular-nums font-bold text-xl ${
+              netCashFlow >= 0 ? 'text-emerald-400' : 'text-rose-400'
+            }`}
+          >
+            {netCashFlow >= 0 ? `+${formatRate(netCashFlow)}` : `-${formatRate(Math.abs(netCashFlow))}`}
           </div>
           <div className="text-[11px] text-slate-400 font-mono tabular-nums">
-            {formatMoney(totalRate * 60)}/min projected
+            {loanInterestPerSec > 0
+              ? `Interest: -${formatRate(loanInterestPerSec)}`
+              : `${formatMoney(totalRate * 60)}/min projected`}
           </div>
         </div>
       </div>
 
-      {/* Main Split: Net Worth Curve + Treasury Bonds */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      {subTab === 'loans' ? (
+        <div data-testid="loans-panel" className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="lg:col-span-2 rounded-xl bg-[#111B2E] border border-slate-800 p-5 space-y-5">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-lg bg-amber-400/15 border border-amber-400/35 flex items-center justify-center text-amber-400">
+                <CreditCard className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div>
+                <h3 className="font-display font-bold text-base text-slate-100">
+                  Corporate Credit Facility
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Access working capital up to 50% of gross worth (min $1,000) to accelerate high-ROI ventures.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="rounded-lg bg-[#0B1324] border border-slate-800 p-3.5 space-y-1">
+                <div className="text-[11px] text-slate-400">Credit Limit</div>
+                <div
+                  data-testid="loan-credit-limit"
+                  className="font-mono tabular-nums font-bold text-base text-sky-400"
+                >
+                  {formatMoney(creditLimit)}
+                </div>
+              </div>
+              <div className="rounded-lg bg-[#0B1324] border border-slate-800 p-3.5 space-y-1">
+                <div className="text-[11px] text-slate-400">Outstanding Debt</div>
+                <div
+                  data-testid="loan-principal"
+                  className="font-mono tabular-nums font-bold text-base text-rose-400"
+                >
+                  {formatMoney(state.loanPrincipal)}
+                </div>
+              </div>
+              <div className="rounded-lg bg-[#0B1324] border border-slate-800 p-3.5 space-y-1">
+                <div className="text-[11px] text-slate-400">Available Credit</div>
+                <div
+                  data-testid="loan-available-credit"
+                  className="font-mono tabular-nums font-bold text-base text-emerald-400"
+                >
+                  {formatMoney(availableCredit)}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="rounded-lg bg-[#0B1324] border border-slate-800 p-4 space-y-3">
+                <div className="text-xs font-semibold text-slate-200">Draw Capital</div>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    data-testid="borrow-500-btn"
+                    onClick={() => onBorrowLoan(500)}
+                    disabled={availableCredit < 500}
+                    className="px-2.5 py-2 rounded-lg text-xs font-bold bg-sky-500 text-slate-950 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    +$500
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="borrow-25-btn"
+                    onClick={() => onBorrowLoan(Math.floor(availableCredit * 0.25))}
+                    disabled={availableCredit < 4}
+                    className="px-2.5 py-2 rounded-lg text-xs font-bold bg-sky-500 text-slate-950 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    25% Limit
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="borrow-max-btn"
+                    onClick={() => onBorrowLoan(Math.floor(availableCredit))}
+                    disabled={availableCredit < 1}
+                    className="px-2.5 py-2 rounded-lg text-xs font-bold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    Max Credit
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-lg bg-[#0B1324] border border-slate-800 p-4 space-y-3">
+                <div className="text-xs font-semibold text-slate-200">Repay Principal</div>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    data-testid="repay-500-btn"
+                    onClick={() => onRepayLoan(Math.min(500, state.loanPrincipal))}
+                    disabled={state.loanPrincipal <= 0 || state.money < Math.min(500, state.loanPrincipal)}
+                    className="px-2.5 py-2 rounded-lg text-xs font-bold bg-emerald-500 text-slate-950 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    Repay $500
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="repay-50-btn"
+                    onClick={() => onRepayLoan(state.loanPrincipal * 0.5)}
+                    disabled={state.loanPrincipal <= 0 || state.money < state.loanPrincipal * 0.5}
+                    className="px-2.5 py-2 rounded-lg text-xs font-bold bg-emerald-500 text-slate-950 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    Repay 50%
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="repay-all-btn"
+                    onClick={() => onRepayLoan(state.loanPrincipal)}
+                    disabled={state.loanPrincipal <= 0 || state.money + 1e-6 < state.loanPrincipal}
+                    className="px-2.5 py-2 rounded-lg text-xs font-bold bg-emerald-400 text-slate-950 hover:bg-emerald-300 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    Repay All
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-[#111B2E] border border-slate-800 p-5 flex flex-col justify-between gap-4">
+            <div className="space-y-4">
+              <h3 className="font-display font-bold text-sm text-slate-100">
+                Credit Terms & Standing
+              </h3>
+              <dl className="space-y-2.5 text-xs">
+                <div className="flex items-center justify-between py-1.5 border-b border-slate-800/80">
+                  <dt className="text-slate-400">Interest Rate</dt>
+                  <dd className="font-mono tabular-nums font-semibold text-amber-400">
+                    {(LOAN_INTEREST_RATE * 100).toFixed(3)}%/sec ({(LOAN_INTEREST_RATE * 100 * 60).toFixed(2)}%/min)
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-slate-800/80">
+                  <dt className="text-slate-400">Current Interest Cost</dt>
+                  <dd className="font-mono tabular-nums font-semibold text-rose-400">
+                    -{formatRate(loanInterestPerSec)}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-slate-800/80">
+                  <dt className="text-slate-400">Facilities Repaid</dt>
+                  <dd
+                    data-testid="loans-repaid-count"
+                    className="font-mono tabular-nums font-semibold text-emerald-400"
+                  >
+                    {state.totalLoansRepaid}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              Interest is deducted automatically from passive income (and exceeds Treasury Bond yield to prevent risk-free arbitrage). Repaying a loan in full unlocks the Creditworthy Capitalist achievement.
+            </p>
+          </div>
+        </div>
+      ) : (
+        /* Main Split: Net Worth Curve + Treasury Bonds */
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 rounded-xl bg-[#111B2E] border border-slate-800 p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -326,6 +526,7 @@ export function FinancePanel({
           </p>
         </div>
       </div>
+      )}
     </section>
   );
 }

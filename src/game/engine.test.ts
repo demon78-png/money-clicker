@@ -1,20 +1,36 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BUSINESSES, OFFLINE_CAP_SECONDS, UPGRADES } from './data';
 import {
+  ACHIEVEMENTS,
+  BUSINESSES,
+  LOAN_INTEREST_RATE,
+  MARKET_EVENT_COOLDOWN_SECONDS,
+  OFFLINE_CAP_SECONDS,
+  TREASURY_YIELD_RATE,
+  UPGRADES,
+} from './data';
+import {
+  acquireRival,
   applyClick,
+  borrowLoan,
   buyBusiness,
   buyResearch,
   buyUpgrade,
+  calcAchievementMultiplier,
   calcBusinessCost,
   calcBusinessPerSecond,
   calcClickValue,
+  calcCreditLimit,
   calcEmpireLevel,
+  calcLoanInterestPerSecond,
   calcMaxAffordableQuantity,
   calcNetWorth,
   calcResearchPerSecond,
+  calcRivalAcquisitionMultiplier,
   calcTotalPerSecond,
   calcTreasuryPerSecond,
+  claimAchievement,
+  claimAllEligibleAchievements,
   claimRivalMilestone,
   createInitialGameState,
   expandRegion,
@@ -22,14 +38,18 @@ import {
   getEffectiveManagerMultiplier,
   getGlobalMultiplier,
   getOfflineRateFactor,
+  getRivalBuyoutCost,
   hireStaff,
   investTreasury,
+  isAchievementEligible,
   performPrestige,
   previewPrestige,
+  repayLoan,
   sanitizeLoadedState,
   tickGame,
   toggleManager,
   trainStaff,
+  triggerMarketEvent,
   withdrawTreasury,
 } from './engine';
 
@@ -463,3 +483,188 @@ test('Milestone 2 Stabilization - Regions & Progression: all 6 regions, discount
   assert.equal(prestiged.state.regions.europe, 0);
   assert.equal(prestiged.state.regions.north_america, 100);
 });
+
+test('Milestone 3 - Loans: credit limits, anti-arbitrage interest, zero-negative-cash guarantee, net worth, and repayment', () => {
+  // Interest rate strictly exceeds boosted Treasury yield (no risk-free arbitrage)
+  assert.ok(LOAN_INTEREST_RATE > TREASURY_YIELD_RATE * 1.25);
+
+  let state = createInitialGameState(1000);
+  assert.equal(calcCreditLimit(state), 1000);
+
+  // Invalid borrow requests rejected
+  assert.equal(borrowLoan(state, 0), null);
+  assert.equal(borrowLoan(state, -100), null);
+  assert.equal(borrowLoan(state, Number.NaN), null);
+  assert.equal(borrowLoan(state, 1001), null);
+
+  // Valid borrow adds cash and debt without inflating lifetimeEarned or Net Worth
+  state = borrowLoan(state, 500)!;
+  assert.equal(state.money, 500);
+  assert.equal(state.loanPrincipal, 500);
+  assert.equal(state.lifetimeEarned, 0);
+  assert.equal(calcNetWorth(state), 0);
+
+  // Borrowing cannot cheese rival milestones (even with $20k borrowed, debt offsets cash)
+  let largeBorrowState = { ...createInitialGameState(1000), money: 40000, lifetimeEarned: 40000 };
+  const limit = calcCreditLimit(largeBorrowState); // 20000
+  assert.equal(limit, 20000);
+  largeBorrowState = borrowLoan(largeBorrowState, 10000)!;
+  assert.equal(calcNetWorth(largeBorrowState), 40000);
+
+  // Interest deduction in tickGame: with $0 passive income and $0 cash, unpaid interest rolls into principal without negative cash
+  const zeroCashDebt = { ...createInitialGameState(1000), money: 0, loanPrincipal: 1000 };
+  const expectedInterest = calcLoanInterestPerSecond(zeroCashDebt) * 10;
+  const afterDebtTick = tickGame(zeroCashDebt, 10);
+  assert.equal(afterDebtTick.money, 0);
+  assert.ok(Math.abs(afterDebtTick.loanPrincipal - (1000 + expectedInterest)) < 1e-9);
+
+  // Repaying partial vs full loan increments totalLoansRepaid only on full payoff
+  let debtor = { ...createInitialGameState(1000), money: 600, loanPrincipal: 500 };
+  assert.equal(repayLoan(debtor, 0), null);
+  assert.equal(repayLoan(debtor, -10), null);
+  assert.equal(repayLoan(debtor, 600), null); // exceeds loanPrincipal
+
+  debtor = repayLoan(debtor, 200)!;
+  assert.equal(debtor.loanPrincipal, 300);
+  assert.equal(debtor.money, 400);
+  assert.equal(debtor.totalLoansRepaid, 0);
+
+  debtor = repayLoan(debtor, 300)!;
+  assert.equal(debtor.loanPrincipal, 0);
+  assert.equal(debtor.money, 100);
+  assert.equal(debtor.totalLoansRepaid, 1);
+  assert.equal(isAchievementEligible(debtor, 'debt_free_tycoon'), true);
+});
+
+test('Milestone 3 - Achievements: all 12 rules, duplicate protection, Claim All, +3% synergy, and Prestige persistence', () => {
+  const base = createInitialGameState(1000);
+  assert.equal(ACHIEVEMENTS.length, 12);
+  for (const ach of ACHIEVEMENTS) {
+    assert.equal(isAchievementEligible(base, ach.id), false);
+    assert.equal(claimAchievement(base, ach.id), null);
+  }
+
+  // Construct state meeting all 12 achievement criteria
+  const allMet = {
+    ...base,
+    money: 2_000_000,
+    lifetimeEarned: 4e12,
+    lifetimeAllTimeEarned: 4e12,
+    totalClicks: 100,
+    totalPrestiges: 1,
+    totalLoansRepaid: 1,
+    treasuryInvested: 10000,
+    businesses: { ...base.businesses, lemonade: { owned: 50, level: 6 } },
+    managers: {
+      ...base.managers,
+      lemonade: true,
+      newsstand: true,
+      carwash: true,
+      pizza: true,
+      gym: true,
+    },
+    staff: { workers: 5, researchers: 3, executives: 2, trainingLevel: 0 },
+    research: {
+      ...base.research,
+      supply_chain: true,
+      lean_ops: true,
+      quant_finance: true,
+    },
+    regions: { ...base.regions, europe: 25, asia_pacific: 25 },
+    rivalsDefeated: { ...base.rivalsDefeated, vertex: true, apex: true },
+  };
+
+  for (const ach of ACHIEVEMENTS) {
+    assert.equal(isAchievementEligible(allMet, ach.id), true, `Expected ${ach.id} eligible`);
+  }
+
+  const singleClaim = claimAchievement(allMet, 'first_dollar')!;
+  assert.equal(singleClaim.achievements.first_dollar, true);
+  assert.equal(claimAchievement(singleClaim, 'first_dollar'), null); // no duplicate claim
+  assert.ok(Math.abs(calcAchievementMultiplier(singleClaim) - 1.03) < 1e-9);
+
+  const claimAll = claimAllEligibleAchievements(singleClaim)!;
+  assert.equal(claimAll.claimed.length, 11);
+  assert.equal(claimAllEligibleAchievements(claimAll.state), null);
+  assert.ok(Math.abs(calcAchievementMultiplier(claimAll.state) - 1.36) < 1e-9);
+
+  // Achievements and totalLoansRepaid survive Prestige
+  const prestiged = performPrestige(claimAll.state, 5000)!;
+  assert.equal(prestiged.state.achievements.first_dollar, true);
+  assert.equal(prestiged.state.achievements.debt_free_tycoon, true);
+  assert.equal(prestiged.state.totalLoansRepaid, 1);
+  assert.ok(Math.abs(calcAchievementMultiplier(prestiged.state) - 1.36) < 1e-9);
+});
+
+test('Milestone 3 - Market Events: sector, click, treasury, research multipliers and deterministic cooldown cycle', () => {
+  let state = { ...createInitialGameState(0), money: 5000, lifetimeEarned: 5000 };
+  state = buyBusiness(state, 'lemonade', 1)!.state; // Retail sector ($0.1/s)
+  state = buyBusiness(state, 'newsstand', 1)!.state; // Media sector ($1.0/s)
+  state = { ...state, treasuryInvested: 10000 };
+
+  const baseLemonade = calcBusinessPerSecond(state, 'lemonade');
+  const baseNewsstand = calcBusinessPerSecond(state, 'newsstand');
+  const baseClick = calcClickValue(state);
+  const baseTreasury = calcTreasuryPerSecond(state);
+  const baseRP = calcResearchPerSecond(state);
+
+  // Retail boom boosts Retail (1.5x) without boosting Media
+  const retailState = triggerMarketEvent(state, 'retail_boom')!;
+  assert.ok(Math.abs(calcBusinessPerSecond(retailState, 'lemonade') - baseLemonade * 1.5) < 1e-9);
+  assert.ok(Math.abs(calcBusinessPerSecond(retailState, 'newsstand') - baseNewsstand) < 1e-9);
+
+  // Investor Roadshow boosts click revenue by 2.5x
+  const clickEventState = triggerMarketEvent(state, 'click_frenzy')!;
+  assert.ok(Math.abs(calcClickValue(clickEventState) - baseClick * 2.5) < 1e-9);
+
+  // Capital Bull Run boosts Treasury yield by 1.5x
+  const bullState = triggerMarketEvent(state, 'bull_market')!;
+  assert.ok(Math.abs(calcTreasuryPerSecond(bullState) - baseTreasury * 1.5) < 1e-9);
+
+  // AI & Aerospace Rally boosts RP rate by 1.5x
+  const techState = triggerMarketEvent(state, 'tech_rally')!;
+  assert.ok(Math.abs(calcResearchPerSecond(techState) - baseRP * 1.5) < 1e-9);
+
+  // Event expires cleanly in tickGame and resets cooldown, then spawns deterministically
+  const afterExpiry = tickGame(clickEventState, 31); // duration is 30s
+  assert.equal(afterExpiry.activeEvent, null);
+  assert.equal(afterExpiry.eventCooldownSeconds, MARKET_EVENT_COOLDOWN_SECONDS);
+
+  const afterCooldown = tickGame(afterExpiry, MARKET_EVENT_COOLDOWN_SECONDS + 1);
+  assert.ok(afterCooldown.activeEvent !== null);
+  assert.ok(afterCooldown.activeEvent.remainingSeconds > 0);
+});
+
+test('Milestone 3 - Rival Strategic Buyouts: requires takeover first, deducts cost, grants +15%, resets on Prestige', () => {
+  let state = {
+    ...createInitialGameState(1000),
+    money: 100_000,
+    lifetimeEarned: 4e12,
+    lifetimeAllTimeEarned: 4e12,
+  };
+
+  // Cannot acquire before surpassing/claiming rival
+  assert.equal(acquireRival(state, 'vertex'), null);
+
+  state = claimRivalMilestone(state, 'vertex')!;
+  const buyoutCost = getRivalBuyoutCost('vertex'); // 40% of 25,000 = 10,000
+  assert.equal(buyoutCost, 10000);
+
+  // Cannot acquire without sufficient cash
+  const poorClaimed = { ...state, money: buyoutCost - 1 };
+  assert.equal(acquireRival(poorClaimed, 'vertex'), null);
+
+  const beforeCash = state.money;
+  state = acquireRival(state, 'vertex')!;
+  assert.equal(state.money, beforeCash - buyoutCost);
+  assert.equal(state.rivalsAcquired.vertex, true);
+  assert.ok(Math.abs(calcRivalAcquisitionMultiplier(state) - 1.15) < 1e-9);
+  assert.ok(Math.abs(getGlobalMultiplier(state) - 1.15) < 1e-9);
+  assert.equal(acquireRival(state, 'vertex'), null); // no duplicate buyout
+
+  // On Prestige, rivalsDefeated persists while rivalsAcquired resets for the new run
+  const prestiged = performPrestige(state, 9000)!;
+  assert.equal(prestiged.state.rivalsDefeated.vertex, true);
+  assert.equal(prestiged.state.rivalsAcquired.vertex, false);
+});
+
