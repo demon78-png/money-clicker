@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Business Empire</title>
+<style>
+  * { box-sizing: border-box; }
+  :root {
+    --bg: #0f172a; --panel: #1e293b; --accent: #38bdf8; --accent2: #818cf8;
+    --text: #f8fafc; --muted: #94a3b8; --gold: #fbbf24; --green: #22c55e;
+    --red: #ef4444; --button: #334155; --buttonHover: #475569;
+  }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; overflow: hidden; }
+  body { display: grid; grid-template-rows: 70px 1fr 60px; min-height: 100vh; }
+
+  /* Header */
+  header { background: var(--panel); border-bottom: 1px solid #334155; display: flex;
+    align-items: center; justify-content: space-between; padding: 0 24px; z-index: 10; position: sticky; top: 0; }
+  .brand { display: flex; align-items: center; gap: 12px; font-weight: 800; font-size: 1.25rem; letter-spacing: -0.5px; }
+  .logo { width: 34px; height: 34px; background: linear-gradient(135deg, var(--accent), var(--accent2));
+    border-radius: 8px; display: grid; place-items: center; font-weight: 900; font-size: 1.1rem; color: #000; box-shadow: 0 0 12px var(--accent); }
+  .stats { display: flex; gap: 24px; align-items: center; }
+  .stat { display: flex; flex-direction: column; gap: 2px; }
+  .stat .label { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+  .stat .value { font-size: 1.15rem; font-variant-numeric: tabular-nums; font-weight: 700; }
+  .stat .value.money { color: var(--gold); }
+  .stat .value.offline { color: var(--green); font-size: 0.95rem; }
+  .actions { display: flex; gap: 10px; }
+  .btn { background: var(--button); color: var(--text); border: 1px solid #475569; padding: 8px 14px;
+    border-radius: 8px; font-size: 0.85rem; font-weight: 600; cursor: pointer; transition: all 0.15s; }
+  .btn:hover { background: var(--buttonHover); border-color: var(--accent); }
+  .btn.primary { background: var(--accent); color: #000; border-color: var(--accent); }
+  .btn.primary:hover { background: #7dd3fc; }
+  .btn.danger { background: #7f1d1d; border-color: #991b1b; }
+  .btn.danger:hover { background: #991b1b; }
+
+  /* Main */
+  main { padding: 24px; overflow-y: auto; display: grid; gap: 20px; }
+  .hero { display: grid; grid-template-columns: 1fr 320px; gap: 24px; align-items: start; }
+  @media (max-width: 900px) { .hero { grid-template-columns: 1fr; } }
+
+  .clicker-card { background: var(--panel); border: 1px solid #334155; border-radius: 16px; padding: 24px;
+    position: relative; overflow: hidden; }
+  .clicker-card::before { content: ''; position: absolute; inset: 0; background: radial-gradient(circle at 60% 20%, rgba(56,189,248,0.12), transparent 60%); pointer-events: none; }
+  .big-money { font-size: 3rem; font-weight: 800; color: var(--gold); margin-bottom: 6px; font-variant-numeric: tabular-nums; }
+  .per-sec { color: var(--muted); font-size: 0.95rem; margin-bottom: 18px; }
+  .click-btn { width: 110px; height: 110px; border-radius: 50%; background: linear-gradient(135deg, var(--accent), var(--accent2));
+    border: none; color: #000; font-size: 1.25rem; font-weight: 900; cursor: pointer; box-shadow: 0 10px 25px rgba(56,189,248,0.35);
+    transition: transform 0.08s, box-shadow 0.15s; display: grid; place-items: center; }
+  .click-btn:active { transform: scale(0.92); box-shadow: 0 6px 15px rgba(56,189,248,0.35); }
+  .click-btn:focus { outline: none; }
+
+  .sidebar { display: flex; flex-direction: column; gap: 12px; }
+  .panel { background: var(--panel); border: 1px solid #334155; border-radius: 12px; padding: 16px; }
+  .panel h3 { margin: 0 0 12px 0; font-size: 0.9rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); display: flex; justify-content: space-between; align-items: center; }
+  .panel h3 .count { color: var(--text); font-size: 0.8rem; font-weight: 700; }
+
+  /* Business grid */
+  .biz-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px; }
+  .biz-card { background: var(--panel); border: 1px solid #334155; border-radius: 12px; padding: 14px; transition: transform 0.1s; position: relative; }
+  .biz-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+  .biz-card.locked { opacity: 0.55; filter: grayscale(0.6); }
+  .biz-header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+  .biz-name { font-weight: 700; font-size: 0.95rem; }
+  .biz-unlocked .biz-name { color: var(--text); }
+  .biz-locked .biz-name { color: var(--muted); }
+  .biz-cost { font-size: 0.8rem; font-weight: 700; color: var(--gold); }
+  .biz-locked .biz-cost { color: var(--muted); }
+  .biz-stat { font-size: 0.75rem; color: var(--muted); margin-bottom: 10px; display: flex; justify-content: space-between; }
+  .biz-actions { display: flex; gap: 8px; }
+  .biz-btn { flex: 1; padding: 8px 6px; border-radius: 8px; border: none; font-weight: 700; font-size: 0.8rem; cursor: pointer; transition: all 0.15s; }
+  .biz-btn.buy { background: var(--accent); color: #000; border: 1px solid var(--accent); }
+  .biz-btn.buy:disabled { background: #334155; color: #64748b; border-color: #334155; cursor: not-allowed; }
+  .biz-btn.buy:hover:not(:disabled) { background: #7dd3fc; }
+  .biz-btn.upgrade { background: var(--accent2); color: #fff; border: 1px solid var(--accent2); }
+  .biz-btn.upgrade:disabled { background: #334155; color: #64748b; border-color: #334155; cursor: not-allowed; }
+  .biz-btn.manager { background: var(--gold); color: #000; border: 1px solid var(--gold); font-size: 0.75rem; padding: 7px 6px; }
+  .biz-btn.manager:disabled { background: #334155; color: #64748b; border-color: #334155; cursor: not-allowed; }
+  .manager-badge { position: absolute; top: 10px; right: 10px; background: var(--green); color: #000; font-size: 0.65rem; font-weight: 900; padding: 2px 6px; border-radius: 4px; opacity: 0; transition: opacity 0.2s; }
+  .biz-card .manager-badge.visible { opacity: 1; }
+
+  /* Upgrades */
+  .upgrade-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+  .upg-card { background: var(--panel); border: 1px solid #334155; border-radius: 10px; padding: 14px; }
+  .upg-card.locked { opacity: 0.5; }
+  .upg-header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+  .upg-name { font-weight: 700; font-size: 0.9rem; color: var(--text); }
+  .upg-cost { font-weight: 700; color: var(--gold); font-size: 0.85rem; }
+  .upg-desc { font-size: 0.78rem; color: var(--muted); margin-bottom: 10px; line-height: 1.4; }
+  .upg-btn { width: 100%; padding: 8px; border-radius: 8px; border: none; background: var(--button); color: var(--text);
+    font-weight: 700; font-size: 0.8rem; cursor: pointer; transition: all 0.15s; }
+  .upg-btn:disabled { background: #334155; color: #64748b; border-color: #334155; cursor: not-allowed; }
+  .upg-btn:hover:not(:disabled) { background: var(--buttonHover); border-color: var(--accent); }
+  .upg-bought { border-color: var(--green); box-shadow: inset 0 0 0 1px var(--green); }
+  .upg-bought .upg-btn { background: var(--green); color: #000; cursor: default; }
+
+  /* Footer */
+  footer { background: var(--panel); border-top: 1px solid #334155; display: flex; align-items: center; justify-content: space-between; padding: 0 24px; font-size: 0.8rem; color: var(--muted); }
+  .footer-left { display: flex; gap: 20px; align-items: center; }
+  .tab { color: var(--muted); cursor: pointer; padding: 6px 0; border-bottom: 2px solid transparent; transition: color 0.2s; }
+  .tab:hover { color: var(--text); }
+  .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .save-indicator { font-size: 0.7rem; font-variant-numeric: tabular-nums; }
+
+  /* Notifications */
+  #toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(120px);
+    background: var(--panel); border: 1px solid #334155; color: var(--text); padding: 10px 16px;
+    border-radius: 8px; font-size: 0.85rem; box-shadow: 0 10px 25px rgba(0,0,0,0.4); opacity: 0; transition: all 0.25s; z-index: 50; pointer-events: none; white-space: nowrap; }
+  #toast.show { transform: translateX(-50%) translateY(0); opacity: 1; }
+
+  /* Modal */
+  .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: none; align-items: center; justify-content: center; z-index: 100; backdrop-filter: blur(4px); }
+  .modal { background: var(--panel); border: 1px solid #334155; border-radius: 16px; padding: 28px; min-width: 360px; max-width: 90vw; max-height: 85vh; overflow-y: auto; }
+  .modal h2 { margin: 0 0 16px 0; font-size: 1.4rem; }
+  .prestige-stat { display: flex; justify-content: space-between; margin: 10px 0; font-size: 0.95rem; }
+  .prestige-stat .val { color: var(--gold); font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  /* Particles */
+  #canvas { position: fixed; inset: 0; pointer-events: none; z-index: 1; }
+
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+
+<header>
+  <div class="brand"><div class="logo">B</div><div>Business Empire</div></div>
+  <div class="stats">
+    <div class="stat">
+      <div class="label">Money</div>
+      <div class="value money" id="moneyDisplay">$0</div>
+    </div>
+    <div class="stat">
+      <div class="label">Per Sec</div>
+      <div class="value" id="psDisplay">$0</div>
+    </div>
+    <div class="stat">
+      <div class="label">Offline</div>
+      <div class="value offline" id="offlineDisplay">$0</div>
+    </div>
+    <div class="stat">
+      <div class="label">Prestige</div>
+      <div class="value" id="prestigeDisplay">0</div>
+    </div>
+  </div>
+  <div class="actions">
+    <button class="btn" onclick="saveGame()">Save</button>
+    <button class="btn primary" onclick="resetGame()">Reset</button>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="clicker-card">
+      <div class="big-money" id="bigMoney">$0</div>
+      <div class="per-sec" id>+ <span id="perClickDisplay">$0</span> / click &nbsp;|&nbsp; + <span id="psText">$0</span> / sec</div>
+      <button class="click-btn" id="clickBtn" onclick="clickEmpire()">EMPIRE</button>
+      <div style="margin-top:14px; font-size:0.78rem; color:var(--muted);">Click to build your empire. Businesses earn automatically.</div>
+    </div>
+    <div class="sidebar">
+      <div class="panel">
+        <h3>Global Upgrades <span class="count" id="upgCount">0</span></h3>
+        <div class="upgrade-grid" id="upgradesContainer"></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="panel">
+      <h3 style="margin-bottom:14px;">Businesses</h3>
+      <div class="biz-grid" id="businessesContainer"></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="footer-left">
+    <span class="tab active" onclick="showTab('biz')">Businesses</span>
+    <span class="tab" onclick="showTab('upg')">Upgrades</span>
+    <span class="tab" onclick="showTab('stats')">Stats</span>
+    <span class="save-indicator" id="saveIndicator">Saved</span>
+  </div>
+  <div style="font-size:0.75rem;">v1.0 &bull; Idle Tycoon</div>
+</footer>
+
+<div id="toast"></div>
+
+<div class="modal-overlay" id="prestigeModal">
+  <div class="modal">
+    <h2>Prestige</h2>
+    <p style="color:var(--muted); font-size:0.88rem; margin-bottom:18px;">Reset your empire to gain <span style="color:var(--gold)">Prestige Points</span>. Each point gives a <span style="color:var(--gold)">25%</span> global income multiplier.</p>
+    <div class="prestige-stat"><span>Current Money</span><span class="val" id="prestigeMoney">$0</span></div>
+    <div class="prestige-stat"><span>Points to Gain</span><span class="val" id="prestigeGain">0</span></div>
+    <div class="prestige-stat"><span>Total Points</span><span class="val" id="prestigeTotal">0</span></div>
+    <div style="margin-top:20px; display:flex; gap:10px;">
+      <button class="btn" onclick="closePrestige()">Cancel</button>
+      <button class="btn primary" onclick="doPrestige()">Prestige Now</button>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ---------- Game Data ---------- */
+const BUSINESSES = [
+  { id: 'lemonade', name: 'Lemonade Stand', baseCost: 15, basePS: 0.1, desc: 'Fresh squeezed profits.' },
+  { id: 'newsstand', name: 'Newsstand', baseCost: 100, basePS: 1, desc: 'Hot off the press.' },
+  { id: 'carwash', name: 'Car Wash', baseCost: 1000, basePS: 12, desc: 'Clean cars, cleaner money.' },
+  { id: 'pizza', name: 'Pizza Parlor', baseCost: 12000, basePS: 140, desc: 'Everyone loves pizza.' },
+  { id: 'gym', name: 'Gym', baseCost: 160000, basePS: 1900, desc: 'Sweat for profit.' },
+  { id: 'movie', name: 'Movie Theater', baseCost: 2200000, basePS: 25000, desc: 'Blockbuster earnings.' },
+  { id: 'bank', name: 'Bank', baseCost: 33000000, basePS: 340000, desc: 'Where money sleeps.' },
+  { id: 'space', name: 'Space Tourism', baseCost: 520000000, basePS: 5400000, desc: 'Out of this world.' },
+  { id: 'ai', name: 'AI Lab', baseCost: 8500000000, basePS: 88000000, desc: 'The future is now.' },
+];
+
+const UPGRADES = [
+  { id: 'clicker1', name: 'Firm Handshake', cost: 250, desc: '+1 per click', type: 'click', value: 1, unlock: () => game.money >= 0 },
+  { id: 'clicker2', name: 'Double Tap', cost: 1200, desc: '+2 per click', type: 'click', value: 2, unlock: () => game.upgrades.clicker1 },
+  { id: 'multi1', name: 'Office Space', cost: 5000, desc: '2x income from all businesses', type: 'multi', value: 2, unlock: () => game.businesses.pizza.owned > 0 },
+  { id: 'multi2', name: 'Franchise', cost: 50000, desc: '3x income from all businesses', type: 'multi', value: 3, unlock: () => game.upgrades.multi1 },
+  { id: 'auto1', name: 'Regional Manager', cost: 75000, desc: 'All businesses earn +50% faster', type: 'autoMult', value: 1.5, unlock: () => game.businesses.movie.owned > 0 },
+  { id: 'auto2', name: 'Corporate VP', cost: 1500000, desc: 'All businesses earn 2x faster', type: 'autoMult', value: 2, unlock: () => game.upgrades.auto1 },
+  { id: 'mega1', name: 'IPO', cost: 50000000, desc: '5x global income multiplier', type: 'globalMult', value: 5, unlock: () => game.businesses.space.owned > 0 },
+];
+
+/* ---------- State ---------- */
+const game = {
+  money: 0,
+  prestigePoints: 0,
+  lifetimeEarned: 0,
+  totalClicks: 0,
+  lastSave: Date.now(),
+  businesses: {},
+  upgrades: {},
+  managers: {},
+  offlineEarnings: 0,
+};
+
+function initGame() {
+  BUSINESSES.forEach(b => { game.businesses[b.id] = { owned: 0, level: 1 }; });
+  UPGRADES.forEach(u => { game.upgrades[u.id] = false; game.managers[u.id] = false; });
+  // load
+  const saved = localStorage.getItem('bizempire_v1');
+  if (saved) {
+    try {
+      const s = JSON.parse(saved);
+      Object.assign(game, s);
+      // ensure defaults
+      BUSINESSES.forEach(b => { if (!game.businesses[b.id]) game.businesses[b.id] = { owned: 0, level: 1 }; });
+      UPGRADES.forEach(u => { if (game.upgrades[u.id] === undefined) game.upgrades[u.id] = false; });
+      // offline calc
+      const now = Date.now();
+      const diffSec = Math.max(0, (now - game.lastSave) / 1000);
+      const offlineCapSec = 8 * 3600; // 8 hours
+      const earnSec = calcPerSecond(true);
+      const offlineEarn = Math.min(diffSec, offlineCapSec) * earnSec * getOfflineFactor();
+      game.offlineEarnings = offlineEarn;
+      game.money += offlineEarn;
+    } catch (e) { console.error('load failed', e); }
+  }
+  game.lastSave = Date.now();
+}
+
+function getGlobalMultiplier() {
+  let m = 1 + game.prestigePoints * 0.25;
+  if (game.upgrades.multi1) m *= 2;
+  if (game.upgrades.multi2) m *= 3;
+  if (game.upgrades.auto1) m *= 1.5;
+  if (game.upgrades.auto2) m *= 2;
+  if (game.upgrades.mega1) m *= 5;
+  return m;
+}
+
+function getOfflineFactor() {
+  // offline earns at reduced rate unless mega? keep simple
+  return 0.5;
+}
+
+function calcBizPS(id) {
+  const b = BUSINESSES.find(x => x.id === id);
+  const st = game.businesses[id];
+  if (!b || !st) return 0;
+  const owned = st.owned;
+  if (owned === 0) return 0;
+  let mult = 1;
+  if (game.managers[id]) mult *= 1; // managers just enable idling, income already counted
+  // level scaling: each level adds base
+  return owned * b.basePS * st.level;
+}
+
+function calcPerSecond(includeAll = true) {
+  let total = 0;
+  BUSINESSES.forEach(b => { total += calcBizPS(b.id); });
+  return total * getGlobalMultiplier();
+}
+
+function calcClickValue() {
+  let val = 1;
+  val += (game.upgrades.clicker1 ? 1 : 0);
+  val += (game.upgrades.clicker2 ? 2 : 0);
+  val *= getGlobalMultiplier();
+  return val;
+}
+
+function formatMoney(n) {
+  if (n < 1000) return n.toFixed(n < 1 ? 2 : 0);
+  const tiers = ['', 'k', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx', 'Sp', 'Oc'];
+  let val = n;
+  let i = 0;
+  while (val >= 1000 && i < tiers.length - 1) { val /= 1000; i++; }
+  return val.toFixed(val < 10 ? 2 : 1) + tiers[i];
+}
+
+function costFor(businessId, count) {
+  const b = BUSINESSES.find(x => x.id === businessId);
+  const st = game.businesses[businessId];
+  // escalating cost
+  let cost = 0;
+  let curCost = b.baseCost;
+  for (let i = 0; i < count; i++) {
+    cost += Math.floor(curCost * Math.pow(1.15, st.owned + i));
+  }
+  return cost;
+}
+
+/* ---------- Actions ---------- */
+function clickEmpire() {
+  const val = calcClickValue();
+  game.money += val;
+  game.lifetimeEarned += val;
+  game.totalClicks++;
+  spawnParticle();
+  updateUI();
+}
+
+function buyBusiness(id, qty = 1) {
+  const b = BUSINESSES.find(x => x.id === id);
+  if (!b) return;
+  const cost = costFor(id, qty);
+  if (game.money < cost) return;
+  game.money -= cost;
+  game.businesses[id].owned += qty;
+  // level up every 10 owned
+  game.businesses[id].level = 1 + Math.floor(game.businesses[id].owned / 10);
+  updateUI();
+  toast(`Bought ${qty}x ${b.name}`);
+}
+
+function buyUpgrade(id) {
+  const u = UPGRADES.find(x => x.id === id);
+  if (!u || game.upgrades[id]) return;
+  if (game.money < u.cost) return;
+  if (!u.unlock(game)) return;
+  game.money -= u.cost;
+  game.upgrades[id] = true;
+  updateUI();
+  toast(`Upgrade: ${u.name}`);
+}
+
+function showTab(tab) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.textContent.toLowerCase().includes(tab) || (tab === 'biz' && t.textContent === 'Businesses') || (tab === 'upg' && t.textContent === 'Upgrades') || (tab === 'stats' && t.textContent === 'Stats')));
+  // hide/show panels handled by rendering both always; just active styling
+}
+
+function openPrestige() {
+  const gain = Math.floor(Math.pow(Math.max(1, game.lifetimeEarned / 1e12), 0.5));
+  document.getElementById('prestigeMoney').textContent = formatMoney(game.money);
+  document.getElementById('prestigeGain').textContent = gain;
+  document.getElementById('prestigeTotal').textContent = game.prestigePoints + gain;
+  document.getElementById('prestigeModal').style.display = 'flex';
+}
+
+function closePrestige() { document.getElementById('prestigeModal').style.display = 'none'; }
+
+function doPrestige() {
+  const gain = Math.floor(Math.pow(Math.max(1, game.lifetimeEarned / 1e12), 0.5));
+  if (gain <= 0) { closePrestige(); return; }
+  game.prestigePoints += gain;
+  game.money = 0;
+  game.lifetimeEarned = 0;
+  BUSINESSES.forEach(b => { game.businesses[b.id] = { owned: 0, level: 1 }; });
+  UPGRADES.forEach(u => { game.upgrades[u.id] = false; });
+  closePrestige();
+  saveGame();
+  updateUI();
+  toast(`Prestiged! +${gain} PP`);
+}
+
+function resetGame() {
+  if (!confirm('Reset your entire empire? This cannot be undone.')) return;
+  localStorage.removeItem('bizempire_v1');
+  location.reload();
+}
+
+function saveGame() {
+  game.lastSave = Date.now();
+  localStorage.setItem('bizempire_v1', JSON.stringify(game));
+  const el = document.getElementById('saveIndicator');
+  el.textContent = 'Saved';
+  el.style.color = 'var(--green)';
+  setTimeout(() => { el.textContent = ''; }, 1500);
+}
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2000);
+}
+
+/* ---------- Render ---------- */
+function updateUI() {
+  const ps = calcPerSecond();
+  const clickVal = calcClickValue();
+  document.getElementById('moneyDisplay').textContent = '$' + formatMoney(game.money);
+  document.getElementById('bigMoney').textContent = '$' + formatMoney(game.money);
+  document.getElementById('psDisplay').textContent = '$' + formatMoney(ps) + '/s';
+  document.getElementById('perClickDisplay').textContent = '$' + formatMoney(clickVal);
+  document.getElementById('psText').textContent = '$' + formatMoney(ps);
+  document.getElementById('offlineDisplay').textContent = '+$' + formatMoney(game.offlineEarnings);
+  document.getElementById('prestigeDisplay').textContent = game.prestigePoints;
+  document.getElementById('upgCount').textContent = UPGRADES.filter(u => game.upgrades[u.id]).length;
+
+  // businesses
+  const container = document.getElementById('businessesContainer');
+  container.innerHTML = '';
+  let unlockedAny = false;
+  BUSINESSES.forEach(b => {
+    const st = game.businesses[id = b.id];
+    const unlocked = st.owned > 0 || b.id === 'lemonade' || game.money >= b.baseCost;
+    const cost = costFor(b.id, 1);
+    const affordable = game.money >= cost;
+    const psBiz = calcBizPS(b.id) * getGlobalMultiplier();
+    const card = document.createElement('div');
+    card.className = 'biz-card ' + (unlocked ? '' : 'locked');
+    const psBiz = calcBizPS(b.id) * getGlobalMultiplier();
+    card.innerHTML = `
+      <div class="biz-header">
+        <div class="biz-name ${unlocked ? 'biz-unlocked' : 'biz-locked'}">${b.name}</div>
+        <div class="biz-cost ${unlocked ? '' : 'biz-locked'}">${unlocked ? formatMoney(cost) : '???'}</div>
+      </div>
+      <div class="biz-stat"><span>Owned: ${st.owned}</span><span>+$${formatMoney(psBiz)}/s</span></div>
+      <div class="biz-actions">
+        <button class="biz-btn buy" onclick="buyBusiness('${b.id}')" ${!unlocked || !affordable ? 'disabled' : ''}>Buy</button>
+        <button class="biz-btn upgrade" onclick="buyBusiness('${b.id}', 10)" ${!unlocked || !affordable ? 'disabled' : ''}>Buy 10</button>
+        <button class="biz-btn manager" onclick="toggleManager('${b.id}')" ${!st.owned ? 'disabled' : ''} ${game.managers[b.id] ? '' : ''}>Mgr</button>
+      </div>
+      <div class="manager-badge ${game.managers[b.id] ? 'visible' : ''}">AUTO</div>
+    `;
+    container.appendChild(card);
+    if (unlocked) unlockedAny = true;
+  });
+
+  // upgrades
+  const upgContainer = document.getElementById('upgradesContainer');
+  upgContainer.innerHTML = '';
+  UPGRADES.forEach(u => {
+    const bought = game.upgrades[u.id];
+    const unlockOk = u.unlock(game);
+    const affordable = game.money >= u.cost;
+    const card = document.createElement('div');
+    card.className = 'upg-card ' + (bought ? 'upg-bought' : (!unlockOk || !affordable ? 'locked' : ''));
+    card.innerHTML = `
+      <div class="upg-header">
+        <div class="upg-name">${u.name}</div>
+        <div class="upg-cost">${bought ? 'OWNED' : formatMoney(u.cost)}</div>
+      </div>
+      <div class="upg-desc">${u.desc}</div>
+      <button class="upg-btn" onclick="buyUpgrade('${u.id}')" ${bought || !unlockOk || !affordable ? 'disabled' : ''}>
+        ${bought ? 'Owned' : (unlockOk ? 'Buy' : 'Locked')}
+      </button>
+    `;
+    upgContainer.appendChild(card);
+  });
+}
+
+function toggleManager(bid) {
+  const st = game.businesses[bid];
+  if (!st || st.owned === 0) return;
+  game.managers[bid] = !game.managers[bid];
+  updateUI();
+}
+
+/* ---------- Particles ---------- */
+function spawnParticle() {
+  const c = document.getElementById('canvas');
+  const rect = c.getBoundingContext ? null : c.getBoundingClientRect();
+  // simple canvas particle
+  const ctx = c.getContext('2d');
+  c.width = window.innerWidth;
+  c.height = window.innerHeight;
+  const x = window.innerWidth / 2 + (Math.random() - 0.5) * 100;
+  const y = window.innerHeight / 2 - 100 + Math.random() * 60;
+  particles.push({ x, y, vx: (Math.random() - 0.5) * 4, vy: -4 - Math.random() * 4, life: 1, color: '#fbbf24' });
+}
+
+const particles = [];
+function animateParticles() {
+  const ctx = document.getElementById('canvas').getContext('2d');
+  const W = document.getElementById('canvas').width;
+  const H = document.getElementById('canvas').height;
+  ctx.clearRect(0, 0, W, H);
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx; p.y += p.vy; p.life -= 0.025;
+    if (p.life <= 0) { particles.splice(i, 1); continue; }
+    ctx.fillStyle = p.color;
+    ctx.globalAlpha = p.life;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 3 + Math.random() * 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  requestAnimationFrame(animateParticles);
+}
+
+/* ---------- Loop ---------- */
+let lastTime = Date.now();
+function loop() {
+  const now = Date.now();
+  const dt = (now - lastTime) / 1000;
+  lastTime = now;
+  const ps = calcPerSecond();
+  game.money += ps * dt;
+  game.lifetimeEarned += ps * dt;
+  updateUI();
+  requestAnimationFrame(loop);
+}
+
+/* ---------- Boot ---------- */
+window.addEventListener('resize', () => {
+  document.getElementById('canvas').width = window.innerWidth;
+  document.getElementById('canvas').height = window.innerHeight;
+});
+initGame();
+window.addEventListener('resize', () => {});
+document.getElementById('canvas').width = window.innerWidth;
+document.getElementById('canvas').height = window.innerHeight;
+requestAnimationFrame(animateParticles);
+requestAnimationFrame(loop);
+// periodic autosave
+setInterval(saveGame, 30000);
+// click button also on enter
+document.getElementById('clickBtn').addEventListener('keydown', e => { if (e.key === 'Enter') clickEmpire(); });
+</script>
+</body>
+</html>
