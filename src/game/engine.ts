@@ -2,9 +2,6 @@ import {
   ACHIEVEMENTS,
   ACHIEVEMENT_BONUS_PER_UNLOCK,
   ACHIEVEMENT_MAP,
-  ASSET_CLASSES,
-  ASSET_CLASS_MAP,
-  ASSET_LIQUIDATION_RATE,
   BUSINESSES,
   BUSINESS_MAP,
   COST_GROWTH_RATE,
@@ -15,9 +12,7 @@ import {
   MARKET_EVENTS,
   MARKET_EVENT_COOLDOWN_SECONDS,
   MARKET_EVENT_MAP,
-  MAX_BUSINESS_MODERNIZATION_TIER,
   MAX_STAFF_TRAINING_LEVEL,
-  MODERNIZATION_BONUS_PER_TIER,
   OFFLINE_CAP_SECONDS,
   OFFLINE_QUANT_RATE_FACTOR,
   OFFLINE_RATE_FACTOR,
@@ -37,34 +32,12 @@ import {
   UPGRADE_MAP,
   checkUpgradeUnlock,
 } from './data';
-import {
-  calcCompetitionPressureModifier,
-  createInitialAICompetitionState,
-  sanitizeAICompetitionState,
-  syncFullCompetitorAcquisition,
-  tickAICompetition,
-} from './competitionEngine';
-import {
-  MAX_SAFE_FINITE_MONEY,
-  calcBusinessCostShared,
-  calcBusinessModernizationCostShared,
-  calcModernizationMultiplierShared,
-  calcRegionMultiplierShared,
-  calcResearchMultiplierShared,
-  calcResearchPerSecondShared,
-  calcStaffHireCostShared,
-  calcStaffProductionMultiplierShared,
-  getActiveEventBusinessMultiplierShared,
-  getRegionNextCostShared,
-} from './economyMath';
 import type {
   AchievementId,
   ActiveMarketEvent,
-  AssetClassId,
   BusinessId,
   BusinessState,
   EmpireLevelInfo,
-  GameSettings,
   GameState,
   MarketEventId,
   MultiplierBreakdown,
@@ -142,30 +115,6 @@ export function createEmptyAchievements(): Record<AchievementId, boolean> {
   return map;
 }
 
-export function createEmptyBusinessModernization(): Record<BusinessId, number> {
-  const map = {} as Record<BusinessId, number>;
-  for (const b of BUSINESSES) {
-    map[b.id] = 0;
-  }
-  return map;
-}
-
-export function createEmptyAssetPortfolio(): Record<AssetClassId, number> {
-  const map = {} as Record<AssetClassId, number>;
-  for (const a of ASSET_CLASSES) {
-    map[a.id] = 0;
-  }
-  return map;
-}
-
-export function createDefaultSettings(): GameSettings {
-  return {
-    soundMuted: false,
-    showParticles: true,
-    confirmPrestige: true,
-  };
-}
-
 export function createInitialGameState(now = Date.now()): GameState {
   return {
     saveVersion: CURRENT_SAVE_VERSION,
@@ -193,10 +142,6 @@ export function createInitialGameState(now = Date.now()): GameState {
     rivalsAcquired: createEmptyRivals(),
     activeEvent: null,
     eventCooldownSeconds: MARKET_EVENT_COOLDOWN_SECONDS,
-    businessModernization: createEmptyBusinessModernization(),
-    assetPortfolio: createEmptyAssetPortfolio(),
-    settings: createDefaultSettings(),
-    aiCompetition: createInitialAICompetitionState(),
   };
 }
 
@@ -362,38 +307,6 @@ export function sanitizeLoadedState(
       ? record.lastSave
       : now;
 
-  const rawBizMod = (record.businessModernization && typeof record.businessModernization === 'object'
-    ? record.businessModernization
-    : {}) as Record<string, unknown>;
-  const businessModernization = createEmptyBusinessModernization();
-  for (const b of BUSINESSES) {
-    if (businesses[b.id].owned > 0) {
-      businessModernization[b.id] = Math.min(
-        MAX_BUSINESS_MODERNIZATION_TIER,
-        Math.floor(safeNonNegNumber(rawBizMod[b.id], 0))
-      );
-    }
-  }
-
-  const rawPortfolio = (record.assetPortfolio && typeof record.assetPortfolio === 'object'
-    ? record.assetPortfolio
-    : {}) as Record<string, unknown>;
-  const assetPortfolio = createEmptyAssetPortfolio();
-  for (const a of ASSET_CLASSES) {
-    assetPortfolio[a.id] = Math.floor(safeNonNegNumber(rawPortfolio[a.id], 0));
-  }
-
-  const rawSettings = (record.settings && typeof record.settings === 'object'
-    ? record.settings
-    : {}) as Record<string, unknown>;
-  const settings: GameSettings = {
-    soundMuted: rawSettings.soundMuted === true,
-    showParticles: rawSettings.showParticles !== false,
-    confirmPrestige: rawSettings.confirmPrestige !== false,
-  };
-
-  const aiCompetition = sanitizeAICompetitionState(record.aiCompetition, rivalsAcquired);
-
   const hydrated: GameState = {
     saveVersion: CURRENT_SAVE_VERSION,
     money,
@@ -420,10 +333,6 @@ export function sanitizeLoadedState(
     rivalsAcquired,
     activeEvent,
     eventCooldownSeconds,
-    businessModernization,
-    assetPortfolio,
-    settings,
-    aiCompetition,
   };
 
   const diffSeconds = Math.max(0, (now - rawLastSave) / 1000);
@@ -455,16 +364,8 @@ export function sanitizeLoadedState(
     hydrated.researchPoints += offlineRP;
   }
 
-  let finalHydrated = hydrated;
-  if (cappedSeconds >= 60) {
-    const aiSteps = Math.min(8, Math.floor(cappedSeconds / 60));
-    for (let step = 0; step < aiSteps; step++) {
-      finalHydrated = tickAICompetition(finalHydrated, 60);
-    }
-  }
-
   return {
-    state: finalHydrated,
+    state: hydrated,
     offlineEarned,
     offlineSeconds: offlineEarned > 0 ? cappedSeconds : 0,
   };
@@ -479,15 +380,35 @@ export function getEffectiveManagerMultiplier(state: GameState): number {
 }
 
 export function calcStaffProductionMultiplier(state: GameState): number {
-  return calcStaffProductionMultiplierShared(state.staff);
+  const workers = state.staff?.workers ?? 0;
+  const training = state.staff?.trainingLevel ?? 0;
+  if (workers <= 0) return 1;
+  const trainingScale = 1 + training * 0.15;
+  return 1 + workers * 0.02 * trainingScale;
 }
 
 export function calcResearchMultiplier(state: GameState): number {
-  return calcResearchMultiplierShared(state.research);
+  let mult = 1;
+  for (const node of RESEARCH_NODES) {
+    if (state.research?.[node.id]) {
+      mult *= node.incomeMultiplier;
+    }
+  }
+  return mult;
 }
 
 export function calcRegionMultiplier(state: GameState): number {
-  return calcRegionMultiplierShared(state.regions);
+  let bonus = 0;
+  for (const reg of REGIONS) {
+    const progress = state.regions?.[reg.id] ?? 0;
+    if (progress > 0 && reg.id !== 'north_america') {
+      bonus += reg.bonusPerUnlock;
+      if (progress >= 100) {
+        bonus += reg.bonusAtFull;
+      }
+    }
+  }
+  return 1 + bonus;
 }
 
 export function calcAchievementMultiplier(state: GameState): number {
@@ -514,7 +435,16 @@ export function getActiveEventBusinessMultiplier(
   state: GameState,
   businessId: BusinessId
 ): number {
-  return getActiveEventBusinessMultiplierShared(state.activeEvent, businessId);
+  const active = state.activeEvent;
+  if (!active || active.remainingSeconds <= 0) return 1;
+  const cfg = MARKET_EVENT_MAP[active.id];
+  if (!cfg) return 1;
+  let mult = cfg.globalIncomeMultiplier ?? 1;
+  const biz = BUSINESS_MAP[businessId];
+  if (biz && cfg.sectorIncomeMultiplier && cfg.affectedSectors.includes(biz.sector)) {
+    mult *= cfg.sectorIncomeMultiplier;
+  }
+  return mult;
 }
 
 export function getActiveEventClickMultiplier(state: GameState): number {
@@ -583,39 +513,6 @@ export function getBusinessManagerMultiplier(
   return state.managers[businessId] ? getEffectiveManagerMultiplier(state) : 1;
 }
 
-export function calcBusinessModernizationCost(
-  businessId: BusinessId,
-  currentTier: number
-): number {
-  return calcBusinessModernizationCostShared(businessId, currentTier);
-}
-
-export function calcBusinessModernizationMultiplier(
-  state: GameState,
-  businessId: BusinessId
-): number {
-  return calcModernizationMultiplierShared(state.businessModernization?.[businessId] ?? 0);
-}
-
-export function modernizeBusiness(state: GameState, businessId: BusinessId): GameState | null {
-  const cfg = BUSINESS_MAP[businessId];
-  const st = state.businesses[businessId];
-  if (!cfg || !st || st.owned <= 0) return null;
-  const currentTier = state.businessModernization?.[businessId] ?? 0;
-  if (currentTier >= MAX_BUSINESS_MODERNIZATION_TIER) return null;
-  const cost = calcBusinessModernizationCost(businessId, currentTier);
-  if (cost <= 0 || state.money < cost) return null;
-
-  return {
-    ...state,
-    money: state.money - cost,
-    businessModernization: {
-      ...state.businessModernization,
-      [businessId]: currentTier + 1,
-    },
-  };
-}
-
 export function calcBusinessBasePerSecond(state: GameState, businessId: BusinessId): number {
   const cfg = BUSINESS_MAP[businessId];
   const st = state.businesses[businessId];
@@ -624,10 +521,8 @@ export function calcBusinessBasePerSecond(state: GameState, businessId: Business
     st.owned *
     cfg.basePS *
     st.level *
-    calcBusinessModernizationMultiplier(state, businessId) *
     getBusinessManagerMultiplier(state, businessId) *
-    getActiveEventBusinessMultiplier(state, businessId) *
-    calcCompetitionPressureModifier(state.aiCompetition, businessId, st.owned)
+    getActiveEventBusinessMultiplier(state, businessId)
   );
 }
 
@@ -644,109 +539,23 @@ export function calcTreasuryPerSecond(state: GameState): number {
   return Number.isFinite(rate) ? rate : MAX_SAFE_FINITE_MONEY;
 }
 
-export function calcPortfolioAssetValue(state: GameState, assetId: AssetClassId): number {
-  const cfg = ASSET_CLASS_MAP[assetId];
-  const shares = state.assetPortfolio?.[assetId] ?? 0;
-  if (!cfg || !Number.isFinite(shares) || shares <= 0) return 0;
-  const value = shares * cfg.unitPrice;
-  return Number.isFinite(value) ? value : MAX_SAFE_FINITE_MONEY;
-}
-
-export function calcPortfolioValuation(state: GameState): number {
-  let total = 0;
-  for (const a of ASSET_CLASSES) {
-    total += calcPortfolioAssetValue(state, a.id);
-  }
-  return Number.isFinite(total) ? total : MAX_SAFE_FINITE_MONEY;
-}
-
-export function calcPortfolioAssetPerSecond(state: GameState, assetId: AssetClassId): number {
-  const cfg = ASSET_CLASS_MAP[assetId];
-  const value = calcPortfolioAssetValue(state, assetId);
-  if (!cfg || value <= 0) return 0;
-  const rate = value * cfg.yieldRatePerSec;
-  return Number.isFinite(rate) ? rate : MAX_SAFE_FINITE_MONEY;
-}
-
-export function calcTotalPortfolioPerSecond(state: GameState): number {
-  let total = 0;
-  for (const a of ASSET_CLASSES) {
-    total += calcPortfolioAssetPerSecond(state, a.id);
-  }
-  return Number.isFinite(total) ? total : MAX_SAFE_FINITE_MONEY;
-}
-
-export function buyPortfolioAsset(
-  state: GameState,
-  assetId: AssetClassId,
-  quantity: number
-): GameState | null {
-  const cfg = ASSET_CLASS_MAP[assetId];
-  if (!cfg || !Number.isInteger(quantity) || quantity <= 0) return null;
-  const totalCost = cfg.unitPrice * quantity;
-  if (!Number.isFinite(totalCost) || state.money < totalCost) return null;
-  const currentShares = state.assetPortfolio?.[assetId] ?? 0;
-  const nextShares = currentShares + quantity;
-  if (!Number.isFinite(nextShares)) return null;
-
-  return {
-    ...state,
-    money: state.money - totalCost,
-    assetPortfolio: {
-      ...state.assetPortfolio,
-      [assetId]: nextShares,
-    },
-  };
-}
-
-export function sellPortfolioAsset(
-  state: GameState,
-  assetId: AssetClassId,
-  quantity: number
-): GameState | null {
-  const cfg = ASSET_CLASS_MAP[assetId];
-  if (!cfg || !Number.isInteger(quantity) || quantity <= 0) return null;
-  const currentShares = state.assetPortfolio?.[assetId] ?? 0;
-  if (currentShares < quantity) return null;
-  const proceeds = Math.floor(cfg.unitPrice * quantity * ASSET_LIQUIDATION_RATE);
-  const nextMoney = state.money + proceeds;
-  if (!Number.isFinite(nextMoney)) return null;
-
-  return {
-    ...state,
-    money: nextMoney,
-    assetPortfolio: {
-      ...state.assetPortfolio,
-      [assetId]: currentShares - quantity,
-    },
-  };
-}
-
-export function updateSettings(state: GameState, partial: Partial<GameSettings>): GameState {
-  return {
-    ...state,
-    settings: {
-      ...state.settings,
-      ...partial,
-    },
-  };
-}
-
 export function calcTotalPerSecond(state: GameState): number {
   let baseTotal = 0;
   for (const b of BUSINESSES) {
     baseTotal += calcBusinessBasePerSecond(state, b.id);
   }
-  return (
-    baseTotal * getGlobalMultiplier(state) +
-    calcTreasuryPerSecond(state) +
-    calcTotalPortfolioPerSecond(state)
-  );
+  return baseTotal * getGlobalMultiplier(state) + calcTreasuryPerSecond(state);
 }
 
 export function calcResearchPerSecond(state: GameState): number {
   const anyOwned = BUSINESSES.some((b) => state.businesses[b.id].owned > 0);
-  return calcResearchPerSecondShared(anyOwned, state.staff, state.research, state.activeEvent);
+  const researchers = state.staff?.researchers ?? 0;
+  if (!anyOwned && researchers <= 0) return 0;
+  const trainingScale = 1 + (state.staff?.trainingLevel ?? 0) * 0.15;
+  const baseFromBusinesses = anyOwned ? 0.01 : 0; // 0.6 RP/min starter lab output
+  const fromResearchers = researchers * 0.05 * trainingScale; // 3.0 RP/min per researcher
+  const researchBoost = state.research?.autonomous_core ? 2 : 1;
+  return (baseFromBusinesses + fromResearchers) * researchBoost * getActiveEventResearchMultiplier(state);
 }
 
 export function calcClickValue(state: GameState): number {
@@ -765,12 +574,41 @@ export function calcClickValue(state: GameState): number {
   );
 }
 
+const MAX_SAFE_FINITE_MONEY = 1e300;
+
 export function calcBusinessCost(
   businessId: BusinessId,
   currentOwned: number,
   quantity: number
 ): number {
-  return calcBusinessCostShared(businessId, currentOwned, quantity);
+  const cfg = BUSINESS_MAP[businessId];
+  if (!cfg || !Number.isFinite(currentOwned) || !Number.isFinite(quantity) || quantity <= 0) {
+    return 0;
+  }
+  const start = Math.max(0, Math.floor(currentOwned));
+  const count = Math.floor(quantity);
+  if (count <= 100) {
+    let total = 0;
+    for (let i = 0; i < count; i++) {
+      const unitCost = cfg.baseCost * Math.pow(COST_GROWTH_RATE, start + i);
+      if (!Number.isFinite(unitCost) || total + unitCost > MAX_SAFE_FINITE_MONEY) {
+        return MAX_SAFE_FINITE_MONEY;
+      }
+      total += Math.floor(unitCost);
+    }
+    return total;
+  }
+  // O(1) closed-form geometric sum for large quantities (prevents UI/valuation stalls and overflow)
+  const firstTerm = cfg.baseCost * Math.pow(COST_GROWTH_RATE, start);
+  const growthPow = Math.pow(COST_GROWTH_RATE, count);
+  if (!Number.isFinite(firstTerm) || !Number.isFinite(growthPow)) {
+    return MAX_SAFE_FINITE_MONEY;
+  }
+  const total = firstTerm * ((growthPow - 1) / (COST_GROWTH_RATE - 1));
+  if (!Number.isFinite(total) || total > MAX_SAFE_FINITE_MONEY) {
+    return MAX_SAFE_FINITE_MONEY;
+  }
+  return Math.floor(total);
 }
 
 export function calcMaxAffordableQuantity(
@@ -891,7 +729,9 @@ export function toggleManager(state: GameState, businessId: BusinessId): GameSta
 
 // Milestone 2: Staff & Training
 export function calcStaffHireCost(role: StaffRole, currentCount: number): number {
-  return calcStaffHireCostShared(role, currentCount);
+  const cfg = STAFF_ROLE_MAP[role];
+  if (!cfg) return 0;
+  return Math.floor(cfg.baseCost * Math.pow(cfg.costGrowth, currentCount));
 }
 
 export function hireStaff(state: GameState, role: StaffRole): GameState | null {
@@ -969,12 +809,22 @@ export function getRegionNextCost(
   state: GameState,
   regionId: RegionId
 ): { cash: number; rp: number; nextProgress: number; isUnlock: boolean } | null {
-  return getRegionNextCostShared(
-    state.regions,
-    state.staff?.executives ?? 0,
-    Boolean(state.research?.global_logistics),
-    regionId
-  );
+  const cfg = REGION_MAP[regionId];
+  if (!cfg) return null;
+  const current = state.regions[regionId] ?? 0;
+  if (current >= 100) return null;
+
+  const discount = 1 - calcExpansionDiscount(state);
+  const isUnlock = current === 0;
+  const rawCash = isUnlock ? cfg.unlockCostCash : cfg.stepCostCash;
+  const rawRP = isUnlock ? cfg.unlockCostRP : cfg.stepCostRP;
+
+  return {
+    cash: Math.floor(rawCash * discount),
+    rp: Math.max(1, Math.floor(rawRP * discount)),
+    nextProgress: Math.min(100, current + 25),
+    isUnlock,
+  };
 }
 
 export function expandRegion(state: GameState, regionId: RegionId): GameState | null {
@@ -1038,8 +888,7 @@ export function calcAssetValuation(state: GameState): number {
       }
     }
   }
-  const total =
-    businessAssets + (state.treasuryInvested ?? 0) + calcPortfolioValuation(state);
+  const total = businessAssets + (state.treasuryInvested ?? 0);
   return Number.isFinite(total) ? total : MAX_SAFE_FINITE_MONEY;
 }
 
@@ -1209,7 +1058,7 @@ export function acquireRival(state: GameState, rivalId: RivalId): GameState | nu
   const cost = getRivalBuyoutCost(rivalId);
   if (state.money < cost) return null;
 
-  const nextState: GameState = {
+  return {
     ...state,
     money: state.money - cost,
     rivalsAcquired: {
@@ -1217,7 +1066,6 @@ export function acquireRival(state: GameState, rivalId: RivalId): GameState | nu
       [rivalId]: true,
     },
   };
-  return syncFullCompetitorAcquisition(nextState, rivalId, cost);
 }
 
 export function calcEmpireLevel(state: GameState): EmpireLevelInfo {
@@ -1331,7 +1179,7 @@ export function tickGame(state: GameState, dtSeconds: number): GameState {
     }
   }
 
-  const postPlayerState: GameState = {
+  return {
     ...state,
     money: nextMoney,
     loanPrincipal: nextLoanPrincipal,
@@ -1342,8 +1190,6 @@ export function tickGame(state: GameState, dtSeconds: number): GameState {
     activeEvent: nextActiveEvent,
     eventCooldownSeconds: nextCooldown,
   };
-
-  return tickAICompetition(postPlayerState, clampedDt);
 }
 
 export function previewPrestige(state: GameState): PrestigePreview {
@@ -1407,10 +1253,6 @@ export function performPrestige(
       rivalsAcquired: createEmptyRivals(),
       activeEvent: null,
       eventCooldownSeconds: MARKET_EVENT_COOLDOWN_SECONDS,
-      businessModernization: createEmptyBusinessModernization(),
-      assetPortfolio: createEmptyAssetPortfolio(),
-      settings: { ...state.settings },
-      aiCompetition: createInitialAICompetitionState(state.aiCompetition?.difficulty ?? 'normal'),
     },
   };
 }

@@ -1,8 +1,6 @@
 import type {
   AchievementConfig,
   AchievementId,
-  AssetClassConfig,
-  AssetClassId,
   BusinessConfig,
   BusinessId,
   GameState,
@@ -23,8 +21,8 @@ import type {
 export const SAVE_STORAGE_KEY = 'bizempire_v1';
 export const SAVE_BACKUP_KEY = 'bizempire_v1_backup';
 export const SAVE_OFFLINE_CHECKPOINT_KEY = 'bizempire_v1_offline_checkpoint';
-export const CURRENT_SAVE_VERSION = 6;
-export const SUPPORTED_SAVE_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6];
+export const CURRENT_SAVE_VERSION = 4;
+export const SUPPORTED_SAVE_VERSIONS: readonly number[] = [1, 2, 3, 4];
 export const COST_GROWTH_RATE = 1.15;
 export const MANAGER_INCOME_MULTIPLIER = 1.25;
 export const MANAGER_UPGRADED_MULTIPLIER = 1.35;
@@ -36,15 +34,12 @@ export const PRESTIGE_DIVISOR = 1e12;
 export const PRESTIGE_BONUS_PER_POINT = 0.25;
 // 0.005%/sec (0.30%/min, 18%/hr) safe fixed yield so bonds complement operations without exponential compounding exploits
 export const TREASURY_YIELD_RATE = 0.00005;
-// 0.008%/sec (0.48%/min) corporate loan interest rate — strictly higher than Treasury and Portfolio asset yields to prevent risk-free arbitrage
+// 0.008%/sec (0.48%/min) corporate loan interest rate — strictly higher than boosted bond yield to prevent risk-free arbitrage
 export const LOAN_INTEREST_RATE = 0.00008;
 export const ACHIEVEMENT_BONUS_PER_UNLOCK = 0.03;
 export const RIVAL_ACQUISITION_BONUS = 0.15;
 export const MARKET_EVENT_COOLDOWN_SECONDS = 45;
 export const MAX_STAFF_TRAINING_LEVEL = 5;
-export const MAX_BUSINESS_MODERNIZATION_TIER = 5;
-export const MODERNIZATION_BONUS_PER_TIER = 0.3;
-export const ASSET_LIQUIDATION_RATE = 0.95;
 
 export const BUSINESSES: readonly BusinessConfig[] = [
   {
@@ -589,49 +584,6 @@ export const MARKET_EVENT_MAP: Record<MarketEventId, MarketEventConfig> = MARKET
     return acc;
   },
   {} as Record<MarketEventId, MarketEventConfig>
-);
-
-export const ASSET_CLASSES: readonly AssetClassConfig[] = [
-  {
-    id: 'gov_index',
-    name: 'Dividend Index ETF',
-    category: 'Equities',
-    desc: 'Broad blue-chip dividend basket with steady quarterly cash distributions.',
-    unitPrice: 2500,
-    yieldRatePerSec: 0.000055,
-  },
-  {
-    id: 'commercial_reit',
-    name: 'Commercial Real Estate',
-    category: 'Property',
-    desc: 'Prime urban retail and corporate office towers generating recurring lease income.',
-    unitPrice: 25000,
-    yieldRatePerSec: 0.00006,
-  },
-  {
-    id: 'logistics_fleet',
-    name: 'Global Logistics Fleet',
-    category: 'Infrastructure',
-    desc: 'Automated freight vessels and regional distribution hubs across key corridors.',
-    unitPrice: 250000,
-    yieldRatePerSec: 0.000065,
-  },
-  {
-    id: 'frontier_vc',
-    name: 'Frontier Tech Syndicate',
-    category: 'Venture Capital',
-    desc: 'High-conviction equity stakes in emerging aerospace and AI infrastructure.',
-    unitPrice: 2500000,
-    yieldRatePerSec: 0.00007,
-  },
-] as const;
-
-export const ASSET_CLASS_MAP: Record<AssetClassId, AssetClassConfig> = ASSET_CLASSES.reduce(
-  (acc, item) => {
-    acc[item.id] = item;
-    return acc;
-  },
-  {} as Record<AssetClassId, AssetClassConfig>
 );
 
 export function checkUpgradeUnlock(state: GameState, id: UpgradeId): boolean {

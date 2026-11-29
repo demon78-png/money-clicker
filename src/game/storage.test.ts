@@ -12,21 +12,12 @@ import {
 import {
   borrowLoan,
   buyBusiness,
-  buyPortfolioAsset,
   calcBusinessPerSecond,
   createInitialGameState,
-  modernizeBusiness,
   toggleManager,
   triggerMarketEvent,
-  updateSettings,
 } from './engine';
-import {
-  importSaveToStorage,
-  loadSaveFromStorage,
-  resetGameStorage,
-  saveGameToStorage,
-  serializeSave,
-} from './storage';
+import { loadSaveFromStorage, resetGameStorage, saveGameToStorage } from './storage';
 import type { StorageLike } from './types';
 
 function createMemoryStorage(initial: Record<string, string> = {}): StorageLike {
@@ -504,7 +495,7 @@ test('Milestone 3: v4 round-trip persists loans, achievements, rival acquisition
   const expectedInterest = 1000 * LOAN_INTEREST_RATE * 1000;
   const loaded = loadSaveFromStorage(storage, 1_000_000);
   assert.equal(loaded.status, 'loaded');
-  assert.equal(loaded.state.saveVersion, CURRENT_SAVE_VERSION);
+  assert.equal(loaded.state.saveVersion, 4);
   assert.equal(loaded.offlineEarned, 0);
   assert.ok(Math.abs(loaded.state.money - (26000 - expectedInterest)) < 1e-6);
   assert.equal(loaded.state.loanPrincipal, 1000);
@@ -535,76 +526,5 @@ test('Milestone 3: v4 round-trip persists loans, achievements, rival acquisition
     assert.equal(res.allowAutoPersist, false);
     assert.equal(badStorage.getItem(SAVE_STORAGE_KEY), rawBad);
   }
-});
-
-test('Milestone 4: migrates v4 to v5, round-trips v5 fields, and enforces strict import validation', () => {
-  const v4Raw = JSON.stringify({
-    saveVersion: 4,
-    money: 15000,
-    prestigePoints: 1,
-    totalPrestiges: 1,
-    lifetimeEarned: 15000,
-    lifetimeAllTimeEarned: 2e12,
-    totalClicks: 25,
-    playTimeSeconds: 180,
-    lastSave: 5000,
-    businesses: { lemonade: { owned: 5, level: 1 } },
-    upgrades: { clicker1: true },
-    managers: { lemonade: true },
-    loanPrincipal: 500,
-    totalLoansRepaid: 1,
-    achievements: { first_dollar: true },
-  });
-
-  const v4Storage = createMemoryStorage({ [SAVE_STORAGE_KEY]: v4Raw });
-  const migrated = loadSaveFromStorage(v4Storage, 5000);
-  assert.equal(migrated.status, 'migrated');
-  assert.equal(migrated.state.saveVersion, 6);
-  assert.equal(migrated.state.businessModernization.lemonade, 0);
-  assert.equal(migrated.state.assetPortfolio.gov_index, 0);
-  assert.deepEqual(migrated.state.settings, {
-    soundMuted: false,
-    showParticles: true,
-    confirmPrestige: true,
-  });
-
-  // Full v5 export & import round-trip
-  let state = { ...createInitialGameState(0), money: 50000, lifetimeEarned: 50000 };
-  state = buyBusiness(state, 'lemonade', 2)!.state;
-  state = modernizeBusiness(state, 'lemonade')!;
-  state = buyPortfolioAsset(state, 'gov_index', 3)!;
-  state = updateSettings(state, { soundMuted: true, showParticles: false, confirmPrestige: false });
-
-  const exportedJson = serializeSave(state, 1000);
-  const importTargetStorage = createMemoryStorage({
-    [SAVE_STORAGE_KEY]: JSON.stringify(createInitialGameState(500)),
-  });
-
-  // Invalid import is rejected cleanly without overwriting existing storage
-  const badImport = importSaveToStorage(
-    importTargetStorage,
-    JSON.stringify({ saveVersion: 5, businessModernization: { lemonade: -3 } }),
-    2000
-  );
-  assert.equal(badImport.ok, false);
-  const untouched = loadSaveFromStorage(importTargetStorage, 2000);
-  assert.equal(untouched.state.money, 0);
-
-  // Valid import hydrates v5 state, persists offline checkpoint, and preserves settings/portfolio/modernization
-  const goodImport = importSaveToStorage(importTargetStorage, exportedJson, 2000);
-  assert.equal(goodImport.ok, true);
-  if (goodImport.ok) {
-    assert.equal(goodImport.state.businessModernization.lemonade, 1);
-    assert.equal(goodImport.state.assetPortfolio.gov_index, 3);
-    assert.equal(goodImport.state.settings.soundMuted, true);
-    assert.equal(goodImport.state.settings.showParticles, false);
-    assert.equal(goodImport.state.settings.confirmPrestige, false);
-  }
-
-  const reloaded = loadSaveFromStorage(importTargetStorage, 2000);
-  assert.equal(reloaded.status, 'loaded');
-  assert.equal(reloaded.state.businessModernization.lemonade, 1);
-  assert.equal(reloaded.state.assetPortfolio.gov_index, 3);
-  assert.equal(reloaded.state.settings.soundMuted, true);
 });
 

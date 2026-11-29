@@ -9,7 +9,6 @@ import {
   LayoutDashboard,
   MoreHorizontal,
   Sparkles,
-  Swords,
   Users,
   X,
 } from 'lucide-react';
@@ -28,7 +27,6 @@ interface SidebarNavProps {
   readyAchievementsCount: number;
   achievementsClaimedCount: number;
   totalAchievementsCount: number;
-  playerMarketRank?: number;
 }
 
 const NAV_ITEMS: Array<{
@@ -42,7 +40,6 @@ const NAV_ITEMS: Array<{
   { id: 'finance', label: 'Finance', Icon: Landmark },
   { id: 'research', label: 'Research', Icon: FlaskConical },
   { id: 'global', label: 'Global', Icon: Globe },
-  { id: 'competition', label: 'Competition', Icon: Swords },
   { id: 'upgrades', label: 'Upgrades', Icon: Sparkles },
   { id: 'achievements', label: 'Achievements', Icon: Award },
   { id: 'stats', label: 'Stats', Icon: BarChart3 },
@@ -63,7 +60,6 @@ export function SidebarNav({
   readyAchievementsCount,
   achievementsClaimedCount,
   totalAchievementsCount,
-  playerMarketRank,
 }: SidebarNavProps) {
   const [moreOpen, setMoreOpen] = useState(false);
 
@@ -72,7 +68,6 @@ export function SidebarNav({
     if (id === 'employees') return `${staffCount}`;
     if (id === 'research') return `${Math.floor(researchPoints)} RP`;
     if (id === 'global') return `${unlockedRegionsCount}/6`;
-    if (id === 'competition' && playerMarketRank !== undefined) return `#${playerMarketRank}`;
     if (id === 'upgrades') {
       return affordableUpgradesCount > 0
         ? `${affordableUpgradesCount} ready`

@@ -1,14 +1,8 @@
 import React from 'react';
-import { ArrowUpRight, Building2, Coins, FlaskConical, Landmark, TrendingUp, Users, X, Zap } from 'lucide-react';
-import { BUSINESSES, MARKET_EVENT_MAP, REGIONS, RESEARCH_NODES } from '../game/data';
-import {
-  calcPortfolioValuation,
-  formatDuration,
-  formatMoney,
-  formatRate,
-  previewPrestige,
-} from '../game/engine';
-import type { GameState, NavTab } from '../game/types';
+import { ArrowUpRight, Coins, TrendingUp, X, Zap } from 'lucide-react';
+import { BUSINESSES, MARKET_EVENT_MAP } from '../game/data';
+import { formatDuration, formatMoney, formatRate, previewPrestige } from '../game/engine';
+import type { GameState } from '../game/types';
 import { SkylineBackdropSvg } from './Icons';
 
 interface EmpireHeroProps {
@@ -20,7 +14,6 @@ interface EmpireHeroProps {
   onDismissOfflineBanner: () => void;
   onClickEmpire: (clientX?: number, clientY?: number) => void;
   onOpenPrestige: () => void;
-  onNavigate?: (tab: NavTab) => void;
 }
 
 export function EmpireHero({
@@ -32,7 +25,6 @@ export function EmpireHero({
   onDismissOfflineBanner,
   onClickEmpire,
   onOpenPrestige,
-  onNavigate,
 }: EmpireHeroProps) {
   const prestige = previewPrestige(state);
   const nextLockedBiz = BUSINESSES.find(
@@ -68,12 +60,6 @@ export function EmpireHero({
     const y = e.clientY > 0 ? e.clientY : rect.top + rect.height / 2;
     onClickEmpire(x, y);
   };
-
-  const totalOwned = BUSINESSES.reduce((sum, b) => sum + state.businesses[b.id].owned, 0);
-  const totalStaff = state.staff.workers + state.staff.researchers + state.staff.executives;
-  const completedResearch = RESEARCH_NODES.filter((r) => state.research[r.id]).length;
-  const unlockedRegions = REGIONS.filter((r) => (state.regions[r.id] ?? 0) > 0).length;
-  const portfolioTotal = state.treasuryInvested + calcPortfolioValuation(state);
 
   return (
     <section className="space-y-4">
@@ -217,86 +203,6 @@ export function EmpireHero({
           </div>
         </div>
       </div>
-
-      {/* Quick Actions Command Strip */}
-      {onNavigate && (
-        <div
-          data-testid="quick-actions"
-          className="grid grid-cols-2 lg:grid-cols-4 gap-3"
-        >
-          <button
-            type="button"
-            data-testid="quick-action-businesses"
-            onClick={() => onNavigate('businesses')}
-            className="group text-left rounded-xl bg-[#0F182B] border border-slate-800 hover:border-sky-500/50 p-3.5 transition-colors cursor-pointer"
-          >
-            <div className="flex items-center justify-between text-xs font-semibold text-slate-200">
-              <span className="flex items-center gap-2">
-                <Building2 className="w-4 h-4 text-sky-400" aria-hidden="true" />
-                <span>Manage Ventures</span>
-              </span>
-              <ArrowUpRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-sky-400" aria-hidden="true" />
-            </div>
-            <div className="mt-1 font-mono tabular-nums text-[11px] text-slate-400">
-              {totalOwned} units · Modernize tiers
-            </div>
-          </button>
-
-          <button
-            type="button"
-            data-testid="quick-action-employees"
-            onClick={() => onNavigate('employees')}
-            className="group text-left rounded-xl bg-[#0F182B] border border-slate-800 hover:border-emerald-500/50 p-3.5 transition-colors cursor-pointer"
-          >
-            <div className="flex items-center justify-between text-xs font-semibold text-slate-200">
-              <span className="flex items-center gap-2">
-                <Users className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-                <span>Hire & Train Staff</span>
-              </span>
-              <ArrowUpRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-emerald-400" aria-hidden="true" />
-            </div>
-            <div className="mt-1 font-mono tabular-nums text-[11px] text-slate-400">
-              {totalStaff} staff · Lvl {state.staff.trainingLevel} training
-            </div>
-          </button>
-
-          <button
-            type="button"
-            data-testid="quick-action-research"
-            onClick={() => onNavigate('research')}
-            className="group text-left rounded-xl bg-[#0F182B] border border-slate-800 hover:border-amber-400/50 p-3.5 transition-colors cursor-pointer"
-          >
-            <div className="flex items-center justify-between text-xs font-semibold text-slate-200">
-              <span className="flex items-center gap-2">
-                <FlaskConical className="w-4 h-4 text-amber-400" aria-hidden="true" />
-                <span>Research & Tech</span>
-              </span>
-              <ArrowUpRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-amber-400" aria-hidden="true" />
-            </div>
-            <div className="mt-1 font-mono tabular-nums text-[11px] text-slate-400">
-              {state.researchPoints.toFixed(1)} RP · {completedResearch}/{RESEARCH_NODES.length} nodes
-            </div>
-          </button>
-
-          <button
-            type="button"
-            data-testid="quick-action-finance"
-            onClick={() => onNavigate('finance')}
-            className="group text-left rounded-xl bg-[#0F182B] border border-slate-800 hover:border-sky-400/50 p-3.5 transition-colors cursor-pointer"
-          >
-            <div className="flex items-center justify-between text-xs font-semibold text-slate-200">
-              <span className="flex items-center gap-2">
-                <Landmark className="w-4 h-4 text-sky-400" aria-hidden="true" />
-                <span>Capital & Assets</span>
-              </span>
-              <ArrowUpRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-sky-400" aria-hidden="true" />
-            </div>
-            <div className="mt-1 font-mono tabular-nums text-[11px] text-slate-400">
-              {formatMoney(portfolioTotal)} invested · {unlockedRegions}/6 regions
-            </div>
-          </button>
-        </div>
-      )}
     </section>
   );
 }

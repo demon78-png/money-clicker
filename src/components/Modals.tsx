@@ -1,30 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
-import {
-  AlertTriangle,
-  ArrowUpCircle,
-  Check,
-  Copy,
-  Crown,
-  Download,
-  Settings,
-  Upload,
-  X,
-} from 'lucide-react';
-import {
-  BUSINESS_MAP,
-  MAX_BUSINESS_MODERNIZATION_TIER,
-  MODERNIZATION_BONUS_PER_TIER,
-} from '../game/data';
-import {
-  calcBusinessCost,
-  calcBusinessModernizationCost,
-  calcBusinessModernizationMultiplier,
-  calcBusinessPerSecond,
-  formatMoney,
-  formatRate,
-} from '../game/engine';
-import type { BusinessId, GameSettings, GameState, PrestigePreview } from '../game/types';
-import { BusinessIcon } from './Icons';
+import React, { useEffect } from 'react';
+import { AlertTriangle, Crown, X } from 'lucide-react';
+import { formatMoney } from '../game/engine';
+import type { GameState, PrestigePreview } from '../game/types';
 
 interface PrestigeModalProps {
   open: boolean;
@@ -41,17 +18,14 @@ export function PrestigeModal({
   onClose,
   onConfirmPrestige,
 }: PrestigeModalProps) {
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCloseRef.current();
+      if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open]);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -86,11 +60,10 @@ export function PrestigeModal({
         </div>
 
         <p className="text-xs text-slate-300 leading-relaxed">
-          Prestiging resets your current cash, businesses, modernizations, managers, upgrades,
-          corporate staff, research, global expansion, treasury bonds, and asset portfolio in
-          exchange for permanent <strong className="text-amber-300">Prestige Points</strong>. First
-          point unlocks at <span className="font-mono tabular-nums text-white">$1.00T</span> run
-          lifetime earnings.
+          Prestiging resets your current cash, businesses, managers, upgrades, corporate staff,
+          research, global expansion, and treasury bonds in exchange for permanent{' '}
+          <strong className="text-amber-300">Prestige Points</strong>. First point unlocks at{' '}
+          <span className="font-mono tabular-nums text-white">$1.00T</span> run lifetime earnings.
         </p>
 
         <div className="rounded-xl bg-[#0B1324] border border-slate-800 p-4 space-y-2.5 text-sm">
@@ -164,17 +137,14 @@ interface ResetConfirmModalProps {
 }
 
 export function ResetConfirmModal({ open, onClose, onConfirmReset }: ResetConfirmModalProps) {
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCloseRef.current();
+      if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open]);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -226,431 +196,6 @@ export function ResetConfirmModal({ open, onClose, onConfirmReset }: ResetConfir
           >
             Confirm Reset
           </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-interface BusinessUpgradeModalProps {
-  businessId: BusinessId | null;
-  state: GameState;
-  onClose: () => void;
-  onModernize: (id: BusinessId) => void;
-  onBuyUnit: (id: BusinessId, qty: number) => void;
-}
-
-export function BusinessUpgradeModal({
-  businessId,
-  state,
-  onClose,
-  onModernize,
-  onBuyUnit,
-}: BusinessUpgradeModalProps) {
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-
-  useEffect(() => {
-    if (!businessId) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCloseRef.current();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [businessId]);
-
-  if (!businessId) return null;
-  const cfg = BUSINESS_MAP[businessId];
-  const biz = state.businesses[businessId];
-  if (!cfg || !biz) return null;
-
-  const modTier = state.businessModernization?.[businessId] ?? 0;
-  const currentMult = calcBusinessModernizationMultiplier(state, businessId);
-  const isMaxed = modTier >= MAX_BUSINESS_MODERNIZATION_TIER;
-  const nextMult = isMaxed ? currentMult : currentMult + MODERNIZATION_BONUS_PER_TIER;
-  const modCost = calcBusinessModernizationCost(businessId, modTier);
-  const currentRate = calcBusinessPerSecond(state, businessId);
-  const projectedRate = isMaxed ? currentRate : currentRate * (nextMult / currentMult);
-  const canModernize = biz.owned > 0 && !isMaxed && state.money >= modCost;
-  const cost1 = calcBusinessCost(businessId, biz.owned, 1);
-
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="biz-upgrade-modal-title"
-      data-testid="business-upgrade-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75"
-    >
-      <div className="w-full max-w-md rounded-2xl bg-[#111B2E] border border-slate-700 p-6 shadow-2xl space-y-5">
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-[#172540] border border-sky-500/30 flex items-center justify-center text-sky-300">
-              <BusinessIcon id={businessId} className="w-5 h-5" />
-            </div>
-            <div>
-              <h2
-                id="biz-upgrade-modal-title"
-                className="font-display font-bold text-lg text-white"
-              >
-                {cfg.name} Modernization
-              </h2>
-              <p className="text-xs text-slate-400">
-                {cfg.sector} · {biz.owned} units owned (Lvl {biz.level})
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close venture upgrade modal"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-          </button>
-        </div>
-
-        {/* Tier Segmented Bar */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-300 font-semibold">Modernization Tier</span>
-            <span
-              data-testid="biz-mod-tier-label"
-              className="font-mono tabular-nums text-sky-300 font-bold"
-            >
-              Tier {modTier}/{MAX_BUSINESS_MODERNIZATION_TIER} ({currentMult.toFixed(1)}x)
-            </span>
-          </div>
-          <div className="grid grid-cols-5 gap-1.5">
-            {Array.from({ length: MAX_BUSINESS_MODERNIZATION_TIER }, (_, i) => (
-              <div
-                key={i}
-                className={`h-2 rounded-full ${
-                  i < modTier ? 'bg-sky-400' : 'bg-slate-800'
-                }`}
-              />
-            ))}
-          </div>
-        </div>
-
-        <div className="rounded-xl bg-[#0B1324] border border-slate-800 p-4 space-y-2.5 text-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-slate-400">Current Output</span>
-            <span className="font-mono tabular-nums font-bold text-emerald-400">
-              +{formatRate(currentRate)}
-            </span>
-          </div>
-          <div className="flex items-center justify-between">
-            <span className="text-slate-400">
-              {isMaxed ? 'Maximum Efficiency Reached' : `Tier ${modTier + 1} Output (+30% base)`}
-            </span>
-            <span className="font-mono tabular-nums font-bold text-sky-300">
-              +{formatRate(projectedRate)}
-            </span>
-          </div>
-          {!isMaxed && (
-            <div className="flex items-center justify-between">
-              <span className="text-slate-400">Modernization Cost</span>
-              <span className="font-mono tabular-nums font-bold text-amber-400">
-                {formatMoney(modCost)}
-              </span>
-            </div>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <button
-            type="button"
-            onClick={() => onBuyUnit(businessId, 1)}
-            disabled={state.money < cost1}
-            className="px-3 py-2 rounded-lg text-xs font-semibold bg-[#182640] text-slate-200 border border-slate-700 hover:border-sky-400 disabled:bg-slate-800 disabled:border-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors cursor-pointer"
-          >
-            Buy +1 Unit ({formatMoney(cost1)})
-          </button>
-
-          <button
-            type="button"
-            data-testid="confirm-modernize-btn"
-            onClick={() => onModernize(businessId)}
-            disabled={!canModernize}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-sky-500 text-slate-950 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors cursor-pointer"
-          >
-            <ArrowUpCircle className="w-4 h-4" aria-hidden="true" />
-            <span>
-              {isMaxed
-                ? 'Fully Modernized'
-                : `Upgrade Tier ${modTier + 1} (${formatMoney(modCost)})`}
-            </span>
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-interface SettingsModalProps {
-  open: boolean;
-  state: GameState;
-  exportJson: string;
-  onClose: () => void;
-  onUpdateSettings: (partial: Partial<GameSettings>) => void;
-  onImportSave: (rawJson: string) => { ok: boolean; message: string };
-}
-
-export function SettingsModal({
-  open,
-  state,
-  exportJson,
-  onClose,
-  onUpdateSettings,
-  onImportSave,
-}: SettingsModalProps) {
-  const [importText, setImportText] = useState('');
-  const [importFeedback, setImportFeedback] = useState<{
-    ok: boolean;
-    message: string;
-  } | null>(null);
-  const [copied, setCopied] = useState(false);
-
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-
-  useEffect(() => {
-    if (open) {
-      setImportFeedback(null);
-    }
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCloseRef.current();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open]);
-
-  if (!open) return null;
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(exportJson);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      setImportText(exportJson);
-    }
-  };
-
-  const handleDownload = () => {
-    const blob = new Blob([exportJson], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `business-empire-v${state.saveVersion}.json`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  };
-
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setImportText(reader.result);
-        setImportFeedback(null);
-      }
-    };
-    reader.readAsText(file);
-  };
-
-  const handleApplyImport = () => {
-    const result = onImportSave(importText);
-    setImportFeedback(result);
-    if (result.ok) {
-      setImportText('');
-    }
-  };
-
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="settings-modal-title"
-      data-testid="settings-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75"
-    >
-      <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-[#111B2E] border border-slate-700 p-6 shadow-2xl space-y-5">
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-lg bg-sky-500/15 border border-sky-500/40 flex items-center justify-center text-sky-400">
-              <Settings className="w-5 h-5" aria-hidden="true" />
-            </div>
-            <div>
-              <h2 id="settings-modal-title" className="font-display font-bold text-lg text-white">
-                Empire Settings & Save Data
-              </h2>
-              <p className="text-xs text-slate-400">
-                Save Schema v{state.saveVersion} · Preferences & verified JSON backup
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close settings modal"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-          </button>
-        </div>
-
-        {/* Gameplay Preferences */}
-        <div className="rounded-xl bg-[#0B1324] border border-slate-800 p-4 space-y-3">
-          <h3 className="font-display font-bold text-xs uppercase tracking-wide text-slate-300">
-            Audio & Interface
-          </h3>
-
-          <label className="flex items-center justify-between gap-3 text-xs cursor-pointer">
-            <div>
-              <div className="font-semibold text-slate-100">Sound Effects</div>
-              <div className="text-slate-400">Play Web Audio feedback for clicks and purchases</div>
-            </div>
-            <input
-              type="checkbox"
-              data-testid="setting-sound-toggle"
-              checked={!state.settings.soundMuted}
-              onChange={(e) => onUpdateSettings({ soundMuted: !e.target.checked })}
-              className="w-4 h-4 accent-sky-400 cursor-pointer"
-            />
-          </label>
-
-          <label className="flex items-center justify-between gap-3 text-xs cursor-pointer">
-            <div>
-              <div className="font-semibold text-slate-100">Particle Bursts</div>
-              <div className="text-slate-400">Show animated floating particles on milestones & clicks</div>
-            </div>
-            <input
-              type="checkbox"
-              data-testid="setting-particles-toggle"
-              checked={state.settings.showParticles}
-              onChange={(e) => onUpdateSettings({ showParticles: e.target.checked })}
-              className="w-4 h-4 accent-sky-400 cursor-pointer"
-            />
-          </label>
-
-          <label className="flex items-center justify-between gap-3 text-xs cursor-pointer">
-            <div>
-              <div className="font-semibold text-slate-100">Prestige Confirmation Prompt</div>
-              <div className="text-slate-400">Require confirmation dialog before resetting for PP</div>
-            </div>
-            <input
-              type="checkbox"
-              data-testid="setting-prestige-confirm-toggle"
-              checked={state.settings.confirmPrestige}
-              onChange={(e) => onUpdateSettings({ confirmPrestige: e.target.checked })}
-              className="w-4 h-4 accent-sky-400 cursor-pointer"
-            />
-          </label>
-        </div>
-
-        {/* Save Export */}
-        <div className="rounded-xl bg-[#0B1324] border border-slate-800 p-4 space-y-3">
-          <h3 className="font-display font-bold text-xs uppercase tracking-wide text-slate-300">
-            Export Save Backup
-          </h3>
-          <p className="text-xs text-slate-400">
-            Download or copy your verified JSON save string to move progress across browsers.
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              data-testid="export-download-btn"
-              onClick={handleDownload}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-sky-500 text-slate-950 hover:bg-sky-400 transition-colors cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Download .json</span>
-            </button>
-            <button
-              type="button"
-              data-testid="export-copy-btn"
-              onClick={handleCopy}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-[#182640] text-slate-200 border border-slate-700 hover:border-sky-400 transition-colors cursor-pointer"
-            >
-              {copied ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
-                  <span>Copied JSON</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Copy JSON</span>
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-
-        {/* Save Import */}
-        <div className="rounded-xl bg-[#0B1324] border border-slate-800 p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="font-display font-bold text-xs uppercase tracking-wide text-slate-300">
-              Import Save Data
-            </h3>
-            <label className="text-[11px] font-semibold text-sky-400 hover:text-sky-300 cursor-pointer">
-              <span>Load .json file</span>
-              <input
-                type="file"
-                accept=".json,application/json"
-                onChange={handleFileChange}
-                className="sr-only"
-              />
-            </label>
-          </div>
-
-          <textarea
-            data-testid="import-save-textarea"
-            value={importText}
-            onChange={(e) => {
-              setImportText(e.target.value);
-              if (importFeedback) setImportFeedback(null);
-            }}
-            placeholder='Paste exported Business Empire save JSON here (e.g. {"saveVersion":5,...})'
-            rows={4}
-            className="w-full rounded-lg bg-[#070D19] border border-slate-700 px-3 py-2 font-mono text-[11px] text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
-          />
-
-          {importFeedback && (
-            <div
-              role="status"
-              data-testid={importFeedback.ok ? 'import-save-success' : 'import-save-error'}
-              className={`px-3 py-2 rounded-lg text-xs border ${
-                importFeedback.ok
-                  ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-200'
-                  : 'bg-rose-950/60 border-rose-500/40 text-rose-200'
-              }`}
-            >
-              {importFeedback.message}
-            </div>
-          )}
-
-          <div className="flex items-center justify-end">
-            <button
-              type="button"
-              data-testid="import-save-btn"
-              onClick={handleApplyImport}
-              disabled={importText.trim().length === 0}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-emerald-500 text-slate-950 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors cursor-pointer"
-            >
-              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Validate & Import</span>
-            </button>
-          </div>
         </div>
       </div>
     </div>
