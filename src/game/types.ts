@@ -59,6 +59,12 @@ export type MarketEventId =
   | 'click_frenzy'
   | 'efficiency_wave';
 
+export type AssetClassId =
+  | 'gov_index'
+  | 'commercial_reit'
+  | 'logistics_fleet'
+  | 'frontier_vc';
+
 export type NavTab =
   | 'dashboard'
   | 'businesses'
@@ -66,9 +72,234 @@ export type NavTab =
   | 'finance'
   | 'research'
   | 'global'
+  | 'competition'
   | 'upgrades'
   | 'achievements'
   | 'stats';
+
+export type AIDifficulty = 'beginner' | 'easy' | 'normal' | 'hard' | 'expert';
+
+export type AIPersonality =
+  | 'aggressive_expander'
+  | 'conservative_investor'
+  | 'technology_leader'
+  | 'market_dominator'
+  | 'diversified_conglomerate';
+
+export type CompetitorId = RivalId | 'meridian';
+
+export type AIActionType =
+  | 'buy_business'
+  | 'upgrade_business'
+  | 'hire_staff'
+  | 'research_tech'
+  | 'expand_region'
+  | 'adjust_price'
+  | 'invest_reserve'
+  | 'repay_debt'
+  | 'acquire_business'
+  | 'save_capital';
+
+export type CompetitorEventType =
+  | 'expansion'
+  | 'region_entry'
+  | 'research'
+  | 'pricing'
+  | 'hiring'
+  | 'acquisition'
+  | 'financial_distress'
+  | 'leadership_change';
+
+export type CompanyRankMetric = 'netWorth' | 'revenue' | 'profit' | 'portfolio';
+
+export interface PriceHistoryPoint {
+  timestamp: number;
+  multiplier: number;
+}
+
+export interface PriceSetting {
+  multiplier: number;
+  lastChangedAt: number;
+  lastDelta: number;
+  history: PriceHistoryPoint[];
+}
+
+export interface CompetitorConfig {
+  id: CompetitorId;
+  name: string;
+  description: string;
+  ceoName: string;
+  ceoTitle: string;
+  monogram: string;
+  accentColor: string;
+  personality: AIPersonality;
+  startingCapital: number;
+  focusSectors: string[];
+  preferredRegions: RegionId[];
+  staggerOffsetSeconds: number;
+}
+
+export interface DifficultyConfig {
+  id: AIDifficulty;
+  label: string;
+  decisionIntervalSeconds: number;
+  planningHorizonFactor: number;
+  expansionPace: number;
+  riskTolerance: number;
+  decisionNoise: number;
+  description: string;
+}
+
+export interface PersonalityConfig {
+  id: AIPersonality;
+  label: string;
+  summary: string;
+  reserveRatio: number;
+  expansionWeight: number;
+  researchWeight: number;
+  regionWeight: number;
+  pricingWeight: number;
+  acquisitionWeight: number;
+}
+
+export interface CompetitorCompany {
+  id: CompetitorId;
+  name: string;
+  description: string;
+  ceoName: string;
+  ceoTitle: string;
+  monogram: string;
+  accentColor: string;
+  personality: AIPersonality;
+  startingCapital: number;
+  cash: number;
+  treasuryReserve: number;
+  liabilities: number;
+  reputation: number;
+  ageSeconds: number;
+  decisionCooldownSeconds: number;
+  businesses: Record<BusinessId, BusinessState>;
+  modernization: Record<BusinessId, number>;
+  prices: Record<BusinessId, PriceSetting>;
+  staff: StaffState;
+  researchPoints: number;
+  research: Record<ResearchId, boolean>;
+  regions: Record<RegionId, number>;
+  expansionHistory: string[];
+  acquiredByPlayer: boolean;
+  lastActionSummary: string;
+}
+
+export interface CompetitorActivityEntry {
+  id: string;
+  competitorId: CompetitorId | 'player';
+  companyName: string;
+  eventType: CompetitorEventType;
+  description: string;
+  financialImpact?: number;
+  simTimestamp: number;
+}
+
+export interface AcquisitionHistoryEntry {
+  id: string;
+  buyerId: CompetitorId | 'player';
+  sellerId: CompetitorId;
+  businessId: BusinessId | 'full_company';
+  unitsTransferred: number;
+  staffTransferred: number;
+  pricePaid: number;
+  simTimestamp: number;
+}
+
+export interface AICompetitionState {
+  difficulty: AIDifficulty;
+  simClockSeconds: number;
+  lastLeaderId: string | null;
+  competitors: Record<CompetitorId, CompetitorCompany>;
+  playerPrices: Record<BusinessId, PriceSetting>;
+  playerReputation: number;
+  activityFeed: CompetitorActivityEntry[];
+  acquisitionHistory: AcquisitionHistoryEntry[];
+}
+
+export interface CompanyFinancialSnapshot {
+  id: CompetitorId | 'player';
+  name: string;
+  isPlayer: boolean;
+  cash: number;
+  assets: number;
+  liabilities: number;
+  netWorth: number;
+  revenuePerSec: number;
+  expensesPerSec: number;
+  profitPerSec: number;
+  totalUnits: number;
+  totalEmployees: number;
+  researchCount: number;
+  regionsCount: number;
+  reputation: number;
+  overallMarketShare: number;
+  personality?: AIPersonality;
+  difficulty: AIDifficulty;
+  acquiredByPlayer?: boolean;
+}
+
+export interface MarketShareBreakdown {
+  totalMarketRevenuePerSec: number;
+  overallShares: Record<string, number>;
+  sectorShares: Record<string, Record<string, number>>;
+  regionShares: Record<RegionId, Record<string, number>>;
+}
+
+export interface BusinessAcquisitionOffer {
+  offerId: string;
+  sellerId: CompetitorId;
+  sellerName: string;
+  businessId: BusinessId;
+  businessName: string;
+  sector: string;
+  unitsOffered: number;
+  staffIncluded: number;
+  price: number;
+  estimatedPlayerRevenueGainPerSec: number;
+  sellerRevenueDeltaPerSec: number;
+  isDistressedSale: boolean;
+}
+
+export interface AIActionCandidate {
+  type: AIActionType;
+  businessId?: BusinessId;
+  researchId?: ResearchId;
+  regionId?: RegionId;
+  staffRole?: StaffRole;
+  targetPriceMultiplier?: number;
+  targetSellerId?: CompetitorId;
+  cost: number;
+  expectedProfitability: number;
+  strategicValue: number;
+  marketOpportunity: number;
+  researchBenefits: number;
+  financialRisk: number;
+  investmentCostScore: number;
+  operatingBurden: number;
+  totalScore: number;
+  label: string;
+}
+
+export interface AssetClassConfig {
+  id: AssetClassId;
+  name: string;
+  category: string;
+  desc: string;
+  unitPrice: number;
+  yieldRatePerSec: number;
+}
+
+export interface GameSettings {
+  soundMuted: boolean;
+  showParticles: boolean;
+  confirmPrestige: boolean;
+}
 
 export interface BusinessConfig {
   id: BusinessId;
@@ -204,6 +435,12 @@ export interface GameState {
   rivalsAcquired: Record<RivalId, boolean>;
   activeEvent: ActiveMarketEvent | null;
   eventCooldownSeconds: number;
+  // Milestone 4 fields
+  businessModernization: Record<BusinessId, number>;
+  assetPortfolio: Record<AssetClassId, number>;
+  settings: GameSettings;
+  // Milestone 4 AI Competition fields (Save v6)
+  aiCompetition: AICompetitionState;
 }
 
 export interface MultiplierBreakdown {
