@@ -1,10 +1,12 @@
 import {
   ACHIEVEMENTS,
+  ASSET_CLASSES,
   BUSINESSES,
   CURRENT_SAVE_VERSION,
   LOAN_INTEREST_RATE,
   MARKET_EVENT_COOLDOWN_SECONDS,
   MARKET_EVENT_MAP,
+  MAX_BUSINESS_MODERNIZATION_TIER,
   MAX_STAFF_TRAINING_LEVEL,
   OFFLINE_CAP_SECONDS,
   REGIONS,
@@ -17,10 +19,15 @@ import {
   SUPPORTED_SAVE_VERSIONS,
   UPGRADES,
 } from './data';
+import { AI_DIFFICULTY_MAP, COMPETITORS } from './competitionData';
+import { sanitizeAICompetitionState, tickAICompetition } from './competitionEngine';
 import {
   calcResearchPerSecond,
   calcTotalPerSecond,
+  createDefaultSettings,
   createEmptyAchievements,
+  createEmptyAssetPortfolio,
+  createEmptyBusinessModernization,
   createEmptyRivals,
   createInitialGameState,
   getOfflineRateFactor,
@@ -29,6 +36,7 @@ import type {
   ActiveMarketEvent,
   BusinessId,
   BusinessState,
+  GameSettings,
   GameState,
   MarketEventId,
   RegionId,
@@ -178,6 +186,15 @@ export function parseAndValidateSave(
   if (parsed.rivalsAcquired !== undefined && !isPlainObject(parsed.rivalsAcquired)) {
     return { ok: false, reason: 'corrupt_fields' };
   }
+  if (parsed.businessModernization !== undefined && !isPlainObject(parsed.businessModernization)) {
+    return { ok: false, reason: 'corrupt_fields' };
+  }
+  if (parsed.assetPortfolio !== undefined && !isPlainObject(parsed.assetPortfolio)) {
+    return { ok: false, reason: 'corrupt_fields' };
+  }
+  if (parsed.settings !== undefined && !isPlainObject(parsed.settings)) {
+    return { ok: false, reason: 'corrupt_fields' };
+  }
   if (
     parsed.eventCooldownSeconds !== undefined &&
     !isValidNonNegNumber(parsed.eventCooldownSeconds)
@@ -197,6 +214,98 @@ export function parseAndValidateSave(
       !Number.isFinite(rem) ||
       rem < 0
     ) {
+      return { ok: false, reason: 'corrupt_fields' };
+    }
+  }
+  if (parsed.aiCompetition !== undefined) {
+    if (!isPlainObject(parsed.aiCompetition)) {
+      return { ok: false, reason: 'corrupt_fields' };
+    }
+    const rawAI = parsed.aiCompetition;
+    if (
+      rawAI.difficulty !== undefined &&
+      (typeof rawAI.difficulty !== 'string' || !(rawAI.difficulty in AI_DIFFICULTY_MAP))
+    ) {
+      return { ok: false, reason: 'corrupt_fields' };
+    }
+    if (rawAI.simClockSeconds !== undefined && !isValidNonNegNumber(rawAI.simClockSeconds)) {
+      return { ok: false, reason: 'corrupt_fields' };
+    }
+    if (
+      rawAI.playerReputation !== undefined &&
+      (typeof rawAI.playerReputation !== 'number' ||
+        !Number.isFinite(rawAI.playerReputation) ||
+        rawAI.playerReputation < 0 ||
+        rawAI.playerReputation > 100)
+    ) {
+      return { ok: false, reason: 'corrupt_fields' };
+    }
+    if (rawAI.competitors !== undefined) {
+      if (!isPlainObject(rawAI.competitors)) {
+        return { ok: false, reason: 'corrupt_fields' };
+      }
+      for (const cfg of COMPETITORS) {
+        const compEntry = rawAI.competitors[cfg.id];
+        if (compEntry !== undefined) {
+          if (!isPlainObject(compEntry)) {
+            return { ok: false, reason: 'corrupt_fields' };
+          }
+          for (const numField of [
+            'cash',
+            'treasuryReserve',
+            'liabilities',
+            'researchPoints',
+            'ageSeconds',
+            'decisionCooldownSeconds',
+          ] as const) {
+            if (compEntry[numField] !== undefined && !isValidNonNegNumber(compEntry[numField])) {
+              return { ok: false, reason: 'corrupt_fields' };
+            }
+          }
+          if (compEntry.businesses !== undefined) {
+            if (!isPlainObject(compEntry.businesses)) {
+              return { ok: false, reason: 'corrupt_fields' };
+            }
+            for (const b of BUSINESSES) {
+              const bEntry = compEntry.businesses[b.id];
+              if (bEntry !== undefined) {
+                if (!isPlainObject(bEntry)) {
+                  return { ok: false, reason: 'corrupt_fields' };
+                }
+                if (bEntry.owned !== undefined && !isValidNonNegNumber(bEntry.owned)) {
+                  return { ok: false, reason: 'corrupt_fields' };
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    if (rawAI.playerPrices !== undefined) {
+      if (!isPlainObject(rawAI.playerPrices)) {
+        return { ok: false, reason: 'corrupt_fields' };
+      }
+      for (const b of BUSINESSES) {
+        const pEntry = rawAI.playerPrices[b.id];
+        if (pEntry !== undefined) {
+          if (!isPlainObject(pEntry)) {
+            return { ok: false, reason: 'corrupt_fields' };
+          }
+          if (
+            pEntry.multiplier !== undefined &&
+            (typeof pEntry.multiplier !== 'number' ||
+              !Number.isFinite(pEntry.multiplier) ||
+              pEntry.multiplier <= 0)
+          ) {
+            return { ok: false, reason: 'corrupt_fields' };
+          }
+        }
+      }
+    }
+    if (rawAI.activityFeed !== undefined && !Array.isArray(rawAI.activityFeed)) {
+      return { ok: false, reason: 'corrupt_fields' };
+    }
+    if (rawAI.acquisitionHistory !== undefined && !Array.isArray(rawAI.acquisitionHistory)) {
       return { ok: false, reason: 'corrupt_fields' };
     }
   }
@@ -346,6 +455,59 @@ export function parseAndValidateSave(
       : 0;
   const effectiveLastSave = hasValidLastSave ? Math.max(validLastSave, safeMinClaim) : now;
 
+  const businessModernization = createEmptyBusinessModernization();
+  const rawBizMod = isPlainObject(parsed.businessModernization)
+    ? parsed.businessModernization
+    : {};
+  for (const b of BUSINESSES) {
+    if (rawBizMod[b.id] !== undefined) {
+      if (!isValidNonNegNumber(rawBizMod[b.id])) {
+        return { ok: false, reason: 'corrupt_fields' };
+      }
+      if (businesses[b.id].owned > 0) {
+        businessModernization[b.id] = Math.min(
+          MAX_BUSINESS_MODERNIZATION_TIER,
+          Math.floor(rawBizMod[b.id] as number)
+        );
+      }
+    }
+  }
+
+  const assetPortfolio = createEmptyAssetPortfolio();
+  const rawPortfolio = isPlainObject(parsed.assetPortfolio) ? parsed.assetPortfolio : {};
+  for (const a of ASSET_CLASSES) {
+    if (rawPortfolio[a.id] !== undefined) {
+      if (!isValidNonNegNumber(rawPortfolio[a.id])) {
+        return { ok: false, reason: 'corrupt_fields' };
+      }
+      assetPortfolio[a.id] = Math.floor(rawPortfolio[a.id] as number);
+    }
+  }
+
+  const defaultSettings = createDefaultSettings();
+  const rawSettings = isPlainObject(parsed.settings) ? parsed.settings : {};
+  for (const key of ['soundMuted', 'showParticles', 'confirmPrestige'] as const) {
+    if (rawSettings[key] !== undefined && typeof rawSettings[key] !== 'boolean') {
+      return { ok: false, reason: 'corrupt_fields' };
+    }
+  }
+  const settings: GameSettings = {
+    soundMuted:
+      typeof rawSettings.soundMuted === 'boolean'
+        ? rawSettings.soundMuted
+        : defaultSettings.soundMuted,
+    showParticles:
+      typeof rawSettings.showParticles === 'boolean'
+        ? rawSettings.showParticles
+        : defaultSettings.showParticles,
+    confirmPrestige:
+      typeof rawSettings.confirmPrestige === 'boolean'
+        ? rawSettings.confirmPrestige
+        : defaultSettings.confirmPrestige,
+  };
+
+  const aiCompetition = sanitizeAICompetitionState(parsed.aiCompetition, rivalsAcquired);
+
   const baseState: GameState = {
     saveVersion: CURRENT_SAVE_VERSION,
     money,
@@ -372,6 +534,10 @@ export function parseAndValidateSave(
     rivalsAcquired,
     activeEvent,
     eventCooldownSeconds,
+    businessModernization,
+    assetPortfolio,
+    settings,
+    aiCompetition,
   };
 
   const diffSeconds = Math.max(0, (now - effectiveLastSave) / 1000);
@@ -400,10 +566,18 @@ export function parseAndValidateSave(
     baseState.researchPoints += offlineRP;
   }
 
+  let finalState = baseState;
+  if (cappedSeconds >= 60) {
+    const aiSteps = Math.min(8, Math.floor(cappedSeconds / 60));
+    for (let step = 0; step < aiSteps; step++) {
+      finalState = tickAICompetition(finalState, 60);
+    }
+  }
+
   return {
     ok: true,
     sourceVersion,
-    state: baseState,
+    state: finalState,
     offlineEarned,
     offlineSeconds: offlineEarned > 0 ? cappedSeconds : 0,
   };
@@ -598,5 +772,64 @@ export function loadSaveFromStorage(
     offlineEarned: 0,
     offlineSeconds: 0,
     allowAutoPersist: false,
+  };
+}
+
+export type SaveImportResult =
+  | {
+      ok: true;
+      state: GameState;
+      sourceVersion: number;
+      offlineEarned: number;
+    }
+  | {
+      ok: false;
+      reason: 'corrupt_json' | 'invalid_shape' | 'unsupported_version' | 'corrupt_fields';
+      message: string;
+    };
+
+export function importSaveToStorage(
+  storage: StorageLike,
+  rawJson: string,
+  now = Date.now()
+): SaveImportResult {
+  const parsed = parseAndValidateSave(rawJson, now, 0);
+  if (!parsed.ok) {
+    const reasonMessages: Record<typeof parsed.reason, string> = {
+      corrupt_json: 'Invalid JSON syntax. Please paste a valid Business Empire export.',
+      invalid_shape: 'Save data does not match the Business Empire save format.',
+      unsupported_version: 'This save file uses an unsupported version.',
+      corrupt_fields: 'Save contains invalid or negative values and was rejected.',
+    };
+    return {
+      ok: false,
+      reason: parsed.reason,
+      message: reasonMessages[parsed.reason],
+    };
+  }
+
+  try {
+    const existing = storage.getItem(SAVE_STORAGE_KEY);
+    if (existing) {
+      const checkExisting = parseAndValidateSave(existing, now);
+      if (checkExisting.ok) {
+        storage.setItem(SAVE_BACKUP_KEY, existing);
+      }
+    }
+    const serialized = serializeSave(parsed.state, now);
+    storage.setItem(SAVE_STORAGE_KEY, serialized);
+    if (!storage.getItem(SAVE_BACKUP_KEY)) {
+      storage.setItem(SAVE_BACKUP_KEY, serialized);
+    }
+    storage.setItem(SAVE_OFFLINE_CHECKPOINT_KEY, String(now));
+  } catch {
+    // Allow hydration in memory even if storage write hits quota
+  }
+
+  return {
+    ok: true,
+    state: parsed.state,
+    sourceVersion: parsed.sourceVersion,
+    offlineEarned: parsed.offlineEarned,
   };
 }

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Briefcase, Check, Globe, Lock, Trophy } from 'lucide-react';
+import { Briefcase, Check, Globe, Lock, Swords, Trophy } from 'lucide-react';
+import { calcCompetitorNetWorth, calcCompetitorRevenuePerSecond } from '../game/competitionEngine';
 import { REGIONS, REGION_MAP, RIVALS, RIVAL_ACQUISITION_BONUS } from '../game/data';
 import {
   calcEmpireLevel,
@@ -8,6 +9,7 @@ import {
   calcRegionMultiplier,
   calcRivalAcquisitionMultiplier,
   formatMoney,
+  formatRate,
   getRegionNextCost,
   getRivalBuyoutCost,
 } from '../game/engine';
@@ -18,6 +20,7 @@ interface GlobalPanelProps {
   onExpandRegion: (id: RegionId) => void;
   onClaimRival: (id: RivalId) => void;
   onAcquireRival: (id: RivalId) => void;
+  onOpenCompetition?: () => void;
 }
 
 const MAP_HUBS: Array<{ id: RegionId; x: number; y: number; short: string }> = [
@@ -34,6 +37,7 @@ export function GlobalPanel({
   onExpandRegion,
   onClaimRival,
   onAcquireRival,
+  onOpenCompetition,
 }: GlobalPanelProps) {
   const [selectedRegion, setSelectedRegion] = useState<RegionId>('europe');
 
@@ -332,9 +336,21 @@ export function GlobalPanel({
                 Surpass rival milestones, then acquire their operations for +{Math.round(RIVAL_ACQUISITION_BONUS * 100)}% permanent global output each (active: {acquisitionMult.toFixed(2)}x).
               </p>
             </div>
-            <span className="font-mono tabular-nums text-xs text-slate-400">
-              Your Net Worth: {formatMoney(netWorth)}
-            </span>
+            <div className="flex items-center gap-3">
+              <span className="font-mono tabular-nums text-xs text-slate-400">
+                Your Net Worth: {formatMoney(netWorth)}
+              </span>
+              {onOpenCompetition && (
+                <button
+                  type="button"
+                  onClick={onOpenCompetition}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-sky-500/15 border border-sky-500/35 text-sky-300 hover:bg-sky-500/25 transition-colors cursor-pointer"
+                >
+                  <Swords className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>AI Competition Hub</span>
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -410,6 +426,17 @@ export function GlobalPanel({
                     <div className="text-[11px] text-slate-300 font-mono tabular-nums">
                       Bonus: +{formatMoney(rival.rewardCash)} · +{rival.rewardRP} RP
                     </div>
+                    {state.aiCompetition?.competitors[rival.id] && (
+                      <div className="text-[10px] text-slate-400 font-mono tabular-nums">
+                        Live AI: {formatMoney(calcCompetitorNetWorth(state.aiCompetition.competitors[rival.id]))} NW ·{' '}
+                        {formatRate(
+                          calcCompetitorRevenuePerSecond(
+                            state.aiCompetition.competitors[rival.id],
+                            state.activeEvent
+                          )
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {!claimed ? (

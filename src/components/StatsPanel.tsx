@@ -3,7 +3,9 @@ import { BUSINESSES, MARKET_EVENT_MAP, UPGRADES } from '../game/data';
 import {
   calcBusinessPerSecond,
   calcClickValue,
+  calcPortfolioValuation,
   calcTotalPerSecond,
+  calcTotalPortfolioPerSecond,
   formatDuration,
   formatMoney,
   formatRate,
@@ -19,6 +21,8 @@ interface StatsPanelProps {
 
 export function StatsPanel({ state }: StatsPanelProps) {
   const totalPerSec = calcTotalPerSecond(state);
+  const portfolioRate = calcTotalPortfolioPerSecond(state);
+  const portfolioValue = calcPortfolioValuation(state);
   const clickValue = calcClickValue(state);
   const multipliers = getMultiplierBreakdown(state);
   const prestige = previewPrestige(state);
@@ -36,6 +40,7 @@ export function StatsPanel({ state }: StatsPanelProps) {
       ...b,
       owned: state.businesses[b.id].owned,
       level: state.businesses[b.id].level,
+      modTier: state.businessModernization?.[b.id] ?? 0,
       managerActive: state.managers[b.id],
       rate,
       share,
@@ -123,7 +128,8 @@ export function StatsPanel({ state }: StatsPanelProps) {
                   <div className="flex items-center gap-2 text-slate-200">
                     <span className="font-semibold">{item.name}</span>
                     <span className="text-slate-500 font-mono tabular-nums">
-                      x{item.owned} (Lvl {item.level})
+                      x{item.owned} (Lvl {item.level}
+                      {item.modTier > 0 ? ` · T${item.modTier}` : ''})
                     </span>
                     {item.managerActive && (
                       <span className="text-emerald-400 font-mono tabular-nums font-semibold">
@@ -188,6 +194,12 @@ export function StatsPanel({ state }: StatsPanelProps) {
               <dt className="text-slate-400">Outstanding Loan Debt</dt>
               <dd className="font-mono tabular-nums font-semibold text-rose-400">
                 {formatMoney(state.loanPrincipal)} ({state.totalLoansRepaid} repaid)
+              </dd>
+            </div>
+            <div className="flex items-center justify-between py-1.5 border-b border-slate-800/80">
+              <dt className="text-slate-400">Asset Portfolio Yield</dt>
+              <dd className="font-mono tabular-nums font-semibold text-emerald-400">
+                +{formatRate(portfolioRate)} ({formatMoney(portfolioValue)})
               </dd>
             </div>
             <div className="flex items-center justify-between py-1.5 border-b border-slate-800/80">
