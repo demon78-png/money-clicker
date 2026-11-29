@@ -2,9 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ACHIEVEMENTS,
+  ASSET_CLASSES,
+  ASSET_LIQUIDATION_RATE,
   BUSINESSES,
   LOAN_INTEREST_RATE,
   MARKET_EVENT_COOLDOWN_SECONDS,
+  MAX_BUSINESS_MODERNIZATION_TIER,
   OFFLINE_CAP_SECONDS,
   TREASURY_YIELD_RATE,
   UPGRADES,
@@ -14,10 +17,14 @@ import {
   applyClick,
   borrowLoan,
   buyBusiness,
+  buyPortfolioAsset,
   buyResearch,
   buyUpgrade,
   calcAchievementMultiplier,
+  calcAssetValuation,
   calcBusinessCost,
+  calcBusinessModernizationCost,
+  calcBusinessModernizationMultiplier,
   calcBusinessPerSecond,
   calcClickValue,
   calcCreditLimit,
@@ -25,9 +32,12 @@ import {
   calcLoanInterestPerSecond,
   calcMaxAffordableQuantity,
   calcNetWorth,
+  calcPortfolioAssetPerSecond,
+  calcPortfolioValuation,
   calcResearchPerSecond,
   calcRivalAcquisitionMultiplier,
   calcTotalPerSecond,
+  calcTotalPortfolioPerSecond,
   calcTreasuryPerSecond,
   claimAchievement,
   claimAllEligibleAchievements,
@@ -42,14 +52,17 @@ import {
   hireStaff,
   investTreasury,
   isAchievementEligible,
+  modernizeBusiness,
   performPrestige,
   previewPrestige,
   repayLoan,
   sanitizeLoadedState,
+  sellPortfolioAsset,
   tickGame,
   toggleManager,
   trainStaff,
   triggerMarketEvent,
+  updateSettings,
   withdrawTreasury,
 } from './engine';
 
@@ -666,5 +679,93 @@ test('Milestone 3 - Rival Strategic Buyouts: requires takeover first, deducts co
   const prestiged = performPrestige(state, 9000)!;
   assert.equal(prestiged.state.rivalsDefeated.vertex, true);
   assert.equal(prestiged.state.rivalsAcquired.vertex, false);
+});
+
+test('Milestone 4 - Venture Modernization: requires ownership, escalates cost, caps at Tier 5, boosts income, and resets on Prestige', () => {
+  let state = { ...createInitialGameState(1000), money: 1e13, lifetimeEarned: 4e12, lifetimeAllTimeEarned: 4e12 };
+
+  // Cannot modernize an unowned business
+  assert.equal(modernizeBusiness(state, 'lemonade'), null);
+
+  state = buyBusiness(state, 'lemonade', 1)!.state; // base $0.1/s
+  const baseRate = calcBusinessPerSecond(state, 'lemonade');
+  assert.ok(Math.abs(baseRate - 0.1) < 1e-9);
+
+  // Insufficient funds rejected cleanly
+  const poor = { ...state, money: calcBusinessModernizationCost('lemonade', 0) - 1 };
+  assert.equal(modernizeBusiness(poor, 'lemonade'), null);
+
+  // Upgrade tiers 1..5 cleanly and verify exact +30%/tier multiplier
+  for (let tier = 0; tier < MAX_BUSINESS_MODERNIZATION_TIER; tier++) {
+    const cost = calcBusinessModernizationCost('lemonade', tier);
+    const beforeCash = state.money;
+    state = modernizeBusiness(state, 'lemonade')!;
+    assert.equal(state.money, beforeCash - cost);
+    assert.equal(state.businessModernization.lemonade, tier + 1);
+    const expectedMult = 1 + (tier + 1) * 0.3;
+    assert.ok(Math.abs(calcBusinessModernizationMultiplier(state, 'lemonade') - expectedMult) < 1e-9);
+    assert.ok(Math.abs(calcBusinessPerSecond(state, 'lemonade') - baseRate * expectedMult) < 1e-9);
+  }
+
+  // Tier 5 is hard-capped
+  assert.equal(modernizeBusiness(state, 'lemonade'), null);
+  assert.equal(calcBusinessModernizationCost('lemonade', MAX_BUSINESS_MODERNIZATION_TIER), 0);
+
+  // Prestige resets modernization tiers while keeping settings
+  state = updateSettings(state, { confirmPrestige: false, showParticles: false });
+  const prestiged = performPrestige(state, 9000)!;
+  assert.equal(prestiged.state.businessModernization.lemonade, 0);
+  assert.equal(prestiged.state.settings.confirmPrestige, false);
+  assert.equal(prestiged.state.settings.showParticles, false);
+});
+
+test('Milestone 4 - Diversified Asset Portfolio: anti-arbitrage yield caps, buy/sell spread, net worth inclusion, and Prestige reset', () => {
+  // All portfolio asset yields must remain strictly below corporate loan interest rate
+  for (const asset of ASSET_CLASSES) {
+    assert.ok(
+      asset.yieldRatePerSec < LOAN_INTEREST_RATE,
+      `Expected ${asset.id} yield to be below loan interest rate`
+    );
+  }
+
+  let state = {
+    ...createInitialGameState(1000),
+    money: 200_000,
+    lifetimeEarned: 4e12,
+    lifetimeAllTimeEarned: 4e12,
+  };
+
+  // Reject invalid quantities and insufficient funds
+  assert.equal(buyPortfolioAsset(state, 'gov_index', 0), null);
+  assert.equal(buyPortfolioAsset(state, 'gov_index', -2), null);
+  assert.equal(buyPortfolioAsset(state, 'gov_index', 1.5), null);
+  assert.equal(buyPortfolioAsset(state, 'frontier_vc', 1), null); // $2.5M > $200k
+  assert.equal(sellPortfolioAsset(state, 'gov_index', 1), null);
+
+  // Buy 2 shares of Dividend Index ETF ($2,500 each = $5,000) and 1 Commercial REIT ($25,000)
+  state = buyPortfolioAsset(state, 'gov_index', 2)!;
+  state = buyPortfolioAsset(state, 'commercial_reit', 1)!;
+  assert.equal(state.money, 170_000);
+  assert.equal(calcPortfolioValuation(state), 30_000);
+  assert.ok(calcAssetValuation(state) >= 30_000);
+  assert.equal(calcNetWorth(state), 200_000);
+
+  const expectedYield =
+    5000 * 0.000055 + 25000 * 0.00006;
+  assert.ok(Math.abs(calcTotalPortfolioPerSecond(state) - expectedYield) < 1e-9);
+  assert.ok(Math.abs(calcTotalPerSecond(state) - expectedYield) < 1e-9);
+  assert.ok(Math.abs(calcPortfolioAssetPerSecond(state, 'gov_index') - 5000 * 0.000055) < 1e-9);
+
+  // Selling 1 REIT returns 95% proceeds without inflating lifetimeEarned
+  const beforeLifetime = state.lifetimeEarned;
+  state = sellPortfolioAsset(state, 'commercial_reit', 1)!;
+  assert.equal(state.assetPortfolio.commercial_reit, 0);
+  assert.equal(state.money, 170_000 + Math.floor(25_000 * ASSET_LIQUIDATION_RATE));
+  assert.equal(state.lifetimeEarned, beforeLifetime);
+
+  // Prestige resets assetPortfolio cleanly
+  const prestiged = performPrestige(state, 9500)!;
+  assert.equal(calcPortfolioValuation(prestiged.state), 0);
+  assert.equal(prestiged.state.assetPortfolio.gov_index, 0);
 });
 
