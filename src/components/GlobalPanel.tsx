@@ -329,7 +329,7 @@ export function GlobalPanel({
                 Market Competitors & Strategic Buyouts
               </h3>
               <p className="text-[11px] text-slate-400">
-                Surpass rival milestones, then acquire their operations for +{Math.round(RIVAL_ACQUISITION_BONUS * 100)}% permanent global output each (active: {acquisitionMult.toFixed(2)}x).
+                Surpass rival milestones, then execute a corporate buyout to retire the rival from active competition for +{Math.round(RIVAL_ACQUISITION_BONUS * 100)}% permanent global output each (active: {acquisitionMult.toFixed(2)}x).
               </p>
             </div>
             <span className="font-mono tabular-nums text-xs text-slate-400">

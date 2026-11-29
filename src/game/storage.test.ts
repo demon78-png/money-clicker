@@ -17,7 +17,13 @@ import {
   toggleManager,
   triggerMarketEvent,
 } from './engine';
-import { loadSaveFromStorage, resetGameStorage, saveGameToStorage } from './storage';
+import {
+  importSaveToStorage,
+  loadSaveFromStorage,
+  resetGameStorage,
+  saveGameToStorage,
+  serializeSave,
+} from './storage';
 import type { StorageLike } from './types';
 
 function createMemoryStorage(initial: Record<string, string> = {}): StorageLike {
@@ -495,7 +501,7 @@ test('Milestone 3: v4 round-trip persists loans, achievements, rival acquisition
   const expectedInterest = 1000 * LOAN_INTEREST_RATE * 1000;
   const loaded = loadSaveFromStorage(storage, 1_000_000);
   assert.equal(loaded.status, 'loaded');
-  assert.equal(loaded.state.saveVersion, 4);
+  assert.equal(loaded.state.saveVersion, CURRENT_SAVE_VERSION);
   assert.equal(loaded.offlineEarned, 0);
   assert.ok(Math.abs(loaded.state.money - (26000 - expectedInterest)) < 1e-6);
   assert.equal(loaded.state.loanPrincipal, 1000);

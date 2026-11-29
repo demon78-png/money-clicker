@@ -25,13 +25,23 @@ import {
   RIVALS,
   RIVAL_ACQUISITION_BONUS,
   RIVAL_MAP,
-  STAFF_ROLES,
   STAFF_ROLE_MAP,
   TREASURY_YIELD_RATE,
   UPGRADES,
   UPGRADE_MAP,
   checkUpgradeUnlock,
 } from './data';
+import {
+  MAX_SAFE_FINITE_MONEY,
+  calcBusinessCostShared,
+  calcRegionMultiplierShared,
+  calcResearchMultiplierShared,
+  calcResearchPerSecondShared,
+  calcStaffHireCostShared,
+  calcStaffProductionMultiplierShared,
+  getActiveEventBusinessMultiplierShared,
+  getRegionNextCostShared,
+} from './economyMath';
 import type {
   AchievementId,
   ActiveMarketEvent,
@@ -380,35 +390,15 @@ export function getEffectiveManagerMultiplier(state: GameState): number {
 }
 
 export function calcStaffProductionMultiplier(state: GameState): number {
-  const workers = state.staff?.workers ?? 0;
-  const training = state.staff?.trainingLevel ?? 0;
-  if (workers <= 0) return 1;
-  const trainingScale = 1 + training * 0.15;
-  return 1 + workers * 0.02 * trainingScale;
+  return calcStaffProductionMultiplierShared(state.staff);
 }
 
 export function calcResearchMultiplier(state: GameState): number {
-  let mult = 1;
-  for (const node of RESEARCH_NODES) {
-    if (state.research?.[node.id]) {
-      mult *= node.incomeMultiplier;
-    }
-  }
-  return mult;
+  return calcResearchMultiplierShared(state.research);
 }
 
 export function calcRegionMultiplier(state: GameState): number {
-  let bonus = 0;
-  for (const reg of REGIONS) {
-    const progress = state.regions?.[reg.id] ?? 0;
-    if (progress > 0 && reg.id !== 'north_america') {
-      bonus += reg.bonusPerUnlock;
-      if (progress >= 100) {
-        bonus += reg.bonusAtFull;
-      }
-    }
-  }
-  return 1 + bonus;
+  return calcRegionMultiplierShared(state.regions);
 }
 
 export function calcAchievementMultiplier(state: GameState): number {
@@ -435,16 +425,7 @@ export function getActiveEventBusinessMultiplier(
   state: GameState,
   businessId: BusinessId
 ): number {
-  const active = state.activeEvent;
-  if (!active || active.remainingSeconds <= 0) return 1;
-  const cfg = MARKET_EVENT_MAP[active.id];
-  if (!cfg) return 1;
-  let mult = cfg.globalIncomeMultiplier ?? 1;
-  const biz = BUSINESS_MAP[businessId];
-  if (biz && cfg.sectorIncomeMultiplier && cfg.affectedSectors.includes(biz.sector)) {
-    mult *= cfg.sectorIncomeMultiplier;
-  }
-  return mult;
+  return getActiveEventBusinessMultiplierShared(state.activeEvent, businessId);
 }
 
 export function getActiveEventClickMultiplier(state: GameState): number {
@@ -549,13 +530,7 @@ export function calcTotalPerSecond(state: GameState): number {
 
 export function calcResearchPerSecond(state: GameState): number {
   const anyOwned = BUSINESSES.some((b) => state.businesses[b.id].owned > 0);
-  const researchers = state.staff?.researchers ?? 0;
-  if (!anyOwned && researchers <= 0) return 0;
-  const trainingScale = 1 + (state.staff?.trainingLevel ?? 0) * 0.15;
-  const baseFromBusinesses = anyOwned ? 0.01 : 0; // 0.6 RP/min starter lab output
-  const fromResearchers = researchers * 0.05 * trainingScale; // 3.0 RP/min per researcher
-  const researchBoost = state.research?.autonomous_core ? 2 : 1;
-  return (baseFromBusinesses + fromResearchers) * researchBoost * getActiveEventResearchMultiplier(state);
+  return calcResearchPerSecondShared(anyOwned, state.staff, state.research, state.activeEvent);
 }
 
 export function calcClickValue(state: GameState): number {
@@ -574,41 +549,12 @@ export function calcClickValue(state: GameState): number {
   );
 }
 
-const MAX_SAFE_FINITE_MONEY = 1e300;
-
 export function calcBusinessCost(
   businessId: BusinessId,
   currentOwned: number,
   quantity: number
 ): number {
-  const cfg = BUSINESS_MAP[businessId];
-  if (!cfg || !Number.isFinite(currentOwned) || !Number.isFinite(quantity) || quantity <= 0) {
-    return 0;
-  }
-  const start = Math.max(0, Math.floor(currentOwned));
-  const count = Math.floor(quantity);
-  if (count <= 100) {
-    let total = 0;
-    for (let i = 0; i < count; i++) {
-      const unitCost = cfg.baseCost * Math.pow(COST_GROWTH_RATE, start + i);
-      if (!Number.isFinite(unitCost) || total + unitCost > MAX_SAFE_FINITE_MONEY) {
-        return MAX_SAFE_FINITE_MONEY;
-      }
-      total += Math.floor(unitCost);
-    }
-    return total;
-  }
-  // O(1) closed-form geometric sum for large quantities (prevents UI/valuation stalls and overflow)
-  const firstTerm = cfg.baseCost * Math.pow(COST_GROWTH_RATE, start);
-  const growthPow = Math.pow(COST_GROWTH_RATE, count);
-  if (!Number.isFinite(firstTerm) || !Number.isFinite(growthPow)) {
-    return MAX_SAFE_FINITE_MONEY;
-  }
-  const total = firstTerm * ((growthPow - 1) / (COST_GROWTH_RATE - 1));
-  if (!Number.isFinite(total) || total > MAX_SAFE_FINITE_MONEY) {
-    return MAX_SAFE_FINITE_MONEY;
-  }
-  return Math.floor(total);
+  return calcBusinessCostShared(businessId, currentOwned, quantity);
 }
 
 export function calcMaxAffordableQuantity(
@@ -729,9 +675,7 @@ export function toggleManager(state: GameState, businessId: BusinessId): GameSta
 
 // Milestone 2: Staff & Training
 export function calcStaffHireCost(role: StaffRole, currentCount: number): number {
-  const cfg = STAFF_ROLE_MAP[role];
-  if (!cfg) return 0;
-  return Math.floor(cfg.baseCost * Math.pow(cfg.costGrowth, currentCount));
+  return calcStaffHireCostShared(role, currentCount);
 }
 
 export function hireStaff(state: GameState, role: StaffRole): GameState | null {
@@ -809,22 +753,12 @@ export function getRegionNextCost(
   state: GameState,
   regionId: RegionId
 ): { cash: number; rp: number; nextProgress: number; isUnlock: boolean } | null {
-  const cfg = REGION_MAP[regionId];
-  if (!cfg) return null;
-  const current = state.regions[regionId] ?? 0;
-  if (current >= 100) return null;
-
-  const discount = 1 - calcExpansionDiscount(state);
-  const isUnlock = current === 0;
-  const rawCash = isUnlock ? cfg.unlockCostCash : cfg.stepCostCash;
-  const rawRP = isUnlock ? cfg.unlockCostRP : cfg.stepCostRP;
-
-  return {
-    cash: Math.floor(rawCash * discount),
-    rp: Math.max(1, Math.floor(rawRP * discount)),
-    nextProgress: Math.min(100, current + 25),
-    isUnlock,
-  };
+  return getRegionNextCostShared(
+    state.regions,
+    state.staff?.executives ?? 0,
+    Boolean(state.research?.global_logistics),
+    regionId
+  );
 }
 
 export function expandRegion(state: GameState, regionId: RegionId): GameState | null {

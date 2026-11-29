@@ -17,6 +17,7 @@ import {
   SUPPORTED_SAVE_VERSIONS,
   UPGRADES,
 } from './data';
+import { MAX_SAFE_FINITE_MONEY } from './economyMath';
 import {
   calcResearchPerSecond,
   calcTotalPerSecond,
@@ -200,7 +201,6 @@ export function parseAndValidateSave(
       return { ok: false, reason: 'corrupt_fields' };
     }
   }
-
   const businesses = {} as Record<BusinessId, BusinessState>;
   const rawBiz = isPlainObject(parsed.businesses) ? parsed.businesses : {};
 
@@ -394,7 +394,7 @@ export function parseAndValidateSave(
     const paidFromCash = Math.min(baseState.money, shortfall);
     baseState.money = Math.max(0, baseState.money - paidFromCash);
     const unpaid = Math.max(0, shortfall - paidFromCash);
-    baseState.loanPrincipal = Math.min(1e300, baseState.loanPrincipal + unpaid);
+    baseState.loanPrincipal = Math.min(MAX_SAFE_FINITE_MONEY, baseState.loanPrincipal + unpaid);
   }
   if (offlineRP > 0) {
     baseState.researchPoints += offlineRP;
@@ -598,5 +598,64 @@ export function loadSaveFromStorage(
     offlineEarned: 0,
     offlineSeconds: 0,
     allowAutoPersist: false,
+  };
+}
+
+export type SaveImportResult =
+  | {
+      ok: true;
+      state: GameState;
+      sourceVersion: number;
+      offlineEarned: number;
+    }
+  | {
+      ok: false;
+      reason: 'corrupt_json' | 'invalid_shape' | 'unsupported_version' | 'corrupt_fields';
+      message: string;
+    };
+
+export function importSaveToStorage(
+  storage: StorageLike,
+  rawJson: string,
+  now = Date.now()
+): SaveImportResult {
+  const parsed = parseAndValidateSave(rawJson, now, 0);
+  if (!parsed.ok) {
+    const reasonMessages: Record<typeof parsed.reason, string> = {
+      corrupt_json: 'Invalid JSON syntax. Please paste a valid Business Empire export.',
+      invalid_shape: 'Save data does not match the Business Empire save format.',
+      unsupported_version: 'This save file uses an unsupported version.',
+      corrupt_fields: 'Save contains invalid or negative values and was rejected.',
+    };
+    return {
+      ok: false,
+      reason: parsed.reason,
+      message: reasonMessages[parsed.reason],
+    };
+  }
+
+  try {
+    const existing = storage.getItem(SAVE_STORAGE_KEY);
+    if (existing) {
+      const checkExisting = parseAndValidateSave(existing, now);
+      if (checkExisting.ok) {
+        storage.setItem(SAVE_BACKUP_KEY, existing);
+      }
+    }
+    const serialized = serializeSave(parsed.state, now);
+    storage.setItem(SAVE_STORAGE_KEY, serialized);
+    if (!storage.getItem(SAVE_BACKUP_KEY)) {
+      storage.setItem(SAVE_BACKUP_KEY, serialized);
+    }
+    storage.setItem(SAVE_OFFLINE_CHECKPOINT_KEY, String(now));
+  } catch {
+    // Allow hydration in memory even if storage write hits quota
+  }
+
+  return {
+    ok: true,
+    state: parsed.state,
+    sourceVersion: parsed.sourceVersion,
+    offlineEarned: parsed.offlineEarned,
   };
 }
