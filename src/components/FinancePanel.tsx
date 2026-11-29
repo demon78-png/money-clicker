@@ -1,36 +1,24 @@
 import React, { useState } from 'react';
-import { ArrowDownRight, ArrowUpRight, Briefcase, CreditCard, Landmark } from 'lucide-react';
-import {
-  ASSET_CLASSES,
-  ASSET_LIQUIDATION_RATE,
-  BUSINESSES,
-  LOAN_INTEREST_RATE,
-  TREASURY_YIELD_RATE,
-} from '../game/data';
+import { ArrowDownRight, ArrowUpRight, CreditCard, Landmark } from 'lucide-react';
+import { BUSINESSES, LOAN_INTEREST_RATE, TREASURY_YIELD_RATE } from '../game/data';
 import {
   calcAssetValuation,
   calcBusinessPerSecond,
   calcCreditLimit,
   calcLoanInterestPerSecond,
   calcNetWorth,
-  calcPortfolioAssetPerSecond,
-  calcPortfolioAssetValue,
-  calcPortfolioValuation,
   calcTotalPerSecond,
-  calcTotalPortfolioPerSecond,
   calcTreasuryPerSecond,
   formatMoney,
   formatRate,
 } from '../game/engine';
-import type { AssetClassId, FinancePoint, GameState } from '../game/types';
+import type { FinancePoint, GameState } from '../game/types';
 
 interface FinancePanelProps {
   state: GameState;
   history: FinancePoint[];
   onInvestTreasury: (amount: number) => void;
   onWithdrawTreasury: (amount: number) => void;
-  onBuyAsset: (assetId: AssetClassId, quantity: number) => void;
-  onSellAsset: (assetId: AssetClassId, quantity: number) => void;
   onBorrowLoan: (amount: number) => void;
   onRepayLoan: (amount: number) => void;
 }
@@ -40,21 +28,17 @@ export function FinancePanel({
   history,
   onInvestTreasury,
   onWithdrawTreasury,
-  onBuyAsset,
-  onSellAsset,
   onBorrowLoan,
   onRepayLoan,
 }: FinancePanelProps) {
-  const [subTab, setSubTab] = useState<'overview' | 'assets' | 'loans'>('overview');
+  const [subTab, setSubTab] = useState<'overview' | 'loans'>('overview');
   const [range, setRange] = useState<'recent' | 'all'>('recent');
 
   const assetValue = calcAssetValuation(state);
-  const portfolioValuation = calcPortfolioValuation(state);
   const netWorth = calcNetWorth(state);
   const totalRate = calcTotalPerSecond(state);
   const treasuryRate = calcTreasuryPerSecond(state);
-  const portfolioRate = calcTotalPortfolioPerSecond(state);
-  const businessRate = Math.max(0, totalRate - treasuryRate - portfolioRate);
+  const businessRate = Math.max(0, totalRate - treasuryRate);
   const creditLimit = calcCreditLimit(state);
   const availableCredit = Math.max(0, creditLimit - state.loanPrincipal);
   const loanInterestPerSec = calcLoanInterestPerSecond(state);
@@ -103,11 +87,11 @@ export function FinancePanel({
             Finance & Capital Treasury
           </h2>
           <p className="text-xs text-slate-400">
-            Live net worth telemetry, diversified investment assets, Treasury bonds, and credit lines.
+            Live net worth telemetry, fixed-yield corporate bonds, and corporate credit lines.
           </p>
         </div>
 
-        <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#0B1324] border border-slate-800">
+        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#0B1324] border border-slate-800">
           <button
             type="button"
             data-testid="finance-tab-overview"
@@ -119,18 +103,6 @@ export function FinancePanel({
             }`}
           >
             Overview & Treasury
-          </button>
-          <button
-            type="button"
-            data-testid="finance-tab-assets"
-            onClick={() => setSubTab('assets')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-              subTab === 'assets'
-                ? 'bg-sky-500 text-slate-950'
-                : 'text-slate-400 hover:text-slate-100'
-            }`}
-          >
-            Asset Portfolio
           </button>
           <button
             type="button"
@@ -168,7 +140,7 @@ export function FinancePanel({
             {formatMoney(assetValue)}
           </div>
           <div className="text-[11px] text-slate-400 font-mono tabular-nums">
-            Ventures + Bonds + {formatMoney(portfolioValuation)} Portfolio
+            Ventures + Treasury Bonds
           </div>
         </div>
 
@@ -202,143 +174,7 @@ export function FinancePanel({
         </div>
       </div>
 
-      {subTab === 'assets' ? (
-        <div data-testid="assets-panel" className="space-y-4">
-          <div className="rounded-xl bg-[#111B2E] border border-slate-800 p-4 flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-lg bg-sky-500/15 border border-sky-500/35 flex items-center justify-center text-sky-400">
-                <Briefcase className="w-5 h-5" aria-hidden="true" />
-              </div>
-              <div>
-                <h3 className="font-display font-bold text-base text-slate-100">
-                  Diversified Asset Portfolio
-                </h3>
-                <p className="text-xs text-slate-400">
-                  Acquire institutional holdings for steady passive yield. Liquidating positions returns{' '}
-                  {Math.round(ASSET_LIQUIDATION_RATE * 100)}% of face value.
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-6 text-right">
-              <div>
-                <div className="text-[11px] text-slate-400">Portfolio Value</div>
-                <div
-                  data-testid="portfolio-valuation"
-                  className="font-mono tabular-nums font-bold text-base text-sky-400"
-                >
-                  {formatMoney(portfolioValuation)}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-slate-400">Portfolio Yield</div>
-                <div
-                  data-testid="portfolio-yield-rate"
-                  className="font-mono tabular-nums font-bold text-base text-emerald-400"
-                >
-                  +{formatRate(portfolioRate)}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {ASSET_CLASSES.map((asset) => {
-              const shares = state.assetPortfolio?.[asset.id] ?? 0;
-              const holdingValue = calcPortfolioAssetValue(state, asset.id);
-              const holdingRate = calcPortfolioAssetPerSecond(state, asset.id);
-              const canBuy1 = state.money >= asset.unitPrice;
-              const canBuy5 = state.money >= asset.unitPrice * 5;
-              const canSell1 = shares >= 1;
-              const canSellAll = shares >= 1;
-
-              return (
-                <article
-                  key={asset.id}
-                  data-testid={`asset-card-${asset.id}`}
-                  className="rounded-xl bg-[#111B2E] border border-slate-800 p-5 flex flex-col justify-between gap-4"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="text-[11px] font-semibold uppercase tracking-wide text-sky-400">
-                        {asset.category}
-                      </div>
-                      <h4 className="font-display font-bold text-base text-slate-100">
-                        {asset.name}
-                      </h4>
-                      <p className="mt-1 text-xs text-slate-400">{asset.desc}</p>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <div className="font-mono tabular-nums text-xs font-bold text-amber-400">
-                        {formatMoney(asset.unitPrice)}
-                      </div>
-                      <div className="font-mono tabular-nums text-[11px] text-slate-400">
-                        {(asset.yieldRatePerSec * 100).toFixed(4)}%/sec
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="rounded-lg bg-[#0B1324] border border-slate-800 p-3 flex items-center justify-between text-xs">
-                    <div>
-                      <span className="text-slate-400">Shares: </span>
-                      <strong
-                        data-testid={`asset-shares-${asset.id}`}
-                        className="font-mono tabular-nums text-white"
-                      >
-                        {shares}
-                      </strong>
-                      <span className="text-slate-500 ml-2 font-mono tabular-nums">
-                        ({formatMoney(holdingValue)})
-                      </span>
-                    </div>
-                    <div className="font-mono tabular-nums font-semibold text-emerald-400">
-                      +{formatRate(holdingRate)}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-4 gap-2">
-                    <button
-                      type="button"
-                      data-testid={`buy-asset-1-${asset.id}`}
-                      onClick={() => onBuyAsset(asset.id, 1)}
-                      disabled={!canBuy1}
-                      className="px-2.5 py-2 rounded-lg text-xs font-bold bg-emerald-500 text-slate-950 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                    >
-                      Buy 1
-                    </button>
-                    <button
-                      type="button"
-                      data-testid={`buy-asset-5-${asset.id}`}
-                      onClick={() => onBuyAsset(asset.id, 5)}
-                      disabled={!canBuy5}
-                      className="px-2.5 py-2 rounded-lg text-xs font-bold bg-sky-500 text-slate-950 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                    >
-                      Buy 5
-                    </button>
-                    <button
-                      type="button"
-                      data-testid={`sell-asset-1-${asset.id}`}
-                      onClick={() => onSellAsset(asset.id, 1)}
-                      disabled={!canSell1}
-                      className="px-2.5 py-2 rounded-lg text-xs font-semibold bg-[#182640] text-slate-200 border border-slate-700 hover:border-amber-400 disabled:bg-slate-800 disabled:border-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                    >
-                      Sell 1
-                    </button>
-                    <button
-                      type="button"
-                      data-testid={`sell-asset-all-${asset.id}`}
-                      onClick={() => onSellAsset(asset.id, shares)}
-                      disabled={!canSellAll}
-                      className="px-2.5 py-2 rounded-lg text-xs font-semibold bg-[#182640] text-slate-200 border border-slate-700 hover:border-rose-400 disabled:bg-slate-800 disabled:border-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                    >
-                      Sell All
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        </div>
-      ) : subTab === 'loans' ? (
+      {subTab === 'loans' ? (
         <div data-testid="loans-panel" className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 rounded-xl bg-[#111B2E] border border-slate-800 p-5 space-y-5">
             <div className="flex items-center gap-3">
@@ -559,15 +395,15 @@ export function FinancePanel({
 
           {/* Top Cash Flow Sources */}
           <div className="pt-2 border-t border-slate-800/80 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-slate-200">Income Mix</span>
               <span className="font-mono tabular-nums text-slate-400">
-                Ops +{formatRate(businessRate)} · Treasury +{formatRate(treasuryRate)} · Portfolio +{formatRate(portfolioRate)}
+                Operations +{formatRate(businessRate)} · Treasury +{formatRate(treasuryRate)}
               </span>
             </div>
-            {topBusinesses.length === 0 && treasuryRate <= 0 && portfolioRate <= 0 ? (
+            {topBusinesses.length === 0 ? (
               <p className="text-xs text-slate-400">
-                Acquire ventures, deposit into Treasury Bonds, or build your Asset Portfolio to diversify cash flow.
+                Acquire ventures or deposit into Treasury Bonds to diversify cash flow.
               </p>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

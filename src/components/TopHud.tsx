@@ -1,5 +1,5 @@
 import React from 'react';
-import { Crown, RotateCcw, Save, Settings, Volume2, VolumeX } from 'lucide-react';
+import { Crown, RotateCcw, Save, Volume2, VolumeX } from 'lucide-react';
 import { formatMoney, formatRate } from '../game/engine';
 import { EmpireCrownEmblem } from './Icons';
 
@@ -17,7 +17,6 @@ interface TopHudProps {
   onToggleMute: () => void;
   onOpenPrestige: () => void;
   onSave: () => void;
-  onOpenSettings: () => void;
   onOpenReset: () => void;
 }
 
@@ -35,7 +34,6 @@ export function TopHud({
   onToggleMute,
   onOpenPrestige,
   onSave,
-  onOpenSettings,
   onOpenReset,
 }: TopHudProps) {
   return (
@@ -145,17 +143,6 @@ export function TopHud({
             className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-[#131E33] text-slate-300 border border-slate-700 hover:border-slate-500 hover:text-white transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
           >
             {muted ? <VolumeX className="w-4 h-4" aria-hidden="true" /> : <Volume2 className="w-4 h-4" aria-hidden="true" />}
-          </button>
-
-          <button
-            type="button"
-            data-testid="open-settings-btn"
-            onClick={onOpenSettings}
-            aria-label="Open settings and save management"
-            title="Settings & Export/Import"
-            className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-[#131E33] text-slate-300 border border-slate-700 hover:border-sky-400/60 hover:text-white transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-          >
-            <Settings className="w-4 h-4" aria-hidden="true" />
           </button>
 
           <button

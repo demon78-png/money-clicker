@@ -8,7 +8,6 @@ interface BusinessGridProps {
   state: GameState;
   onBuy: (id: BusinessId, quantity: number) => void;
   onToggleManager: (id: BusinessId) => void;
-  onInspectBusiness?: (id: BusinessId) => void;
   compact?: boolean;
   onViewAll?: () => void;
 }
@@ -19,7 +18,6 @@ export function BusinessGrid({
   state,
   onBuy,
   onToggleManager,
-  onInspectBusiness,
   compact = false,
   onViewAll,
 }: BusinessGridProps) {
@@ -99,7 +97,6 @@ export function BusinessGrid({
               state={state}
               onBuy={onBuy}
               onToggleManager={onToggleManager}
-              onInspectBusiness={onInspectBusiness}
             />
           ))}
         </div>
