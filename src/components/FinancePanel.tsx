@@ -16,6 +16,8 @@ import {
   calcPortfolioAssetPerSecond,
   calcPortfolioAssetValue,
   calcPortfolioValuation,
+  calcTotalExpensesPerSecond,
+  calcTotalGlobalBranchesGrossPerSecond,
   calcTotalPerSecond,
   calcTotalPortfolioPerSecond,
   calcTreasuryPerSecond,
@@ -54,11 +56,13 @@ export function FinancePanel({
   const totalRate = calcTotalPerSecond(state);
   const treasuryRate = calcTreasuryPerSecond(state);
   const portfolioRate = calcTotalPortfolioPerSecond(state);
-  const businessRate = Math.max(0, totalRate - treasuryRate - portfolioRate);
+  const globalRate = calcTotalGlobalBranchesGrossPerSecond(state);
+  const businessRate = Math.max(0, totalRate - treasuryRate - portfolioRate - globalRate);
   const creditLimit = calcCreditLimit(state);
   const availableCredit = Math.max(0, creditLimit - state.loanPrincipal);
   const loanInterestPerSec = calcLoanInterestPerSecond(state);
-  const netCashFlow = totalRate - loanInterestPerSec;
+  const totalExpensesPerSec = calcTotalExpensesPerSecond(state);
+  const netCashFlow = totalRate - totalExpensesPerSec;
 
   const visibleHistory = range === 'recent' ? history.slice(-24) : history;
 
@@ -195,8 +199,8 @@ export function FinancePanel({
             {netCashFlow >= 0 ? `+${formatRate(netCashFlow)}` : `-${formatRate(Math.abs(netCashFlow))}`}
           </div>
           <div className="text-[11px] text-slate-400 font-mono tabular-nums">
-            {loanInterestPerSec > 0
-              ? `Interest: -${formatRate(loanInterestPerSec)}`
+            {totalExpensesPerSec > 0
+              ? `Expenses: -${formatRate(totalExpensesPerSec)}`
               : `${formatMoney(totalRate * 60)}/min projected`}
           </div>
         </div>
@@ -562,10 +566,12 @@ export function FinancePanel({
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-slate-200">Income Mix</span>
               <span className="font-mono tabular-nums text-slate-400">
-                Ops +{formatRate(businessRate)} · Treasury +{formatRate(treasuryRate)} · Portfolio +{formatRate(portfolioRate)}
+                Ops +{formatRate(businessRate)}
+                {globalRate > 0 ? ` · Global +${formatRate(globalRate)}` : ''} · Treasury +
+                {formatRate(treasuryRate)} · Portfolio +{formatRate(portfolioRate)}
               </span>
             </div>
-            {topBusinesses.length === 0 && treasuryRate <= 0 && portfolioRate <= 0 ? (
+            {topBusinesses.length === 0 && treasuryRate <= 0 && portfolioRate <= 0 && globalRate <= 0 ? (
               <p className="text-xs text-slate-400">
                 Acquire ventures, deposit into Treasury Bonds, or build your Asset Portfolio to diversify cash flow.
               </p>

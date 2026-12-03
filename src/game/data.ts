@@ -5,7 +5,11 @@ import type {
   AssetClassId,
   BusinessConfig,
   BusinessId,
+  CountryEventConfig,
+  CountryEventId,
   GameState,
+  IntlResearchConfig,
+  IntlResearchId,
   MarketEventConfig,
   MarketEventId,
   RegionConfig,
@@ -23,8 +27,8 @@ import type {
 export const SAVE_STORAGE_KEY = 'bizempire_v1';
 export const SAVE_BACKUP_KEY = 'bizempire_v1_backup';
 export const SAVE_OFFLINE_CHECKPOINT_KEY = 'bizempire_v1_offline_checkpoint';
-export const CURRENT_SAVE_VERSION = 6;
-export const SUPPORTED_SAVE_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6];
+export const CURRENT_SAVE_VERSION = 8;
+export const SUPPORTED_SAVE_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8];
 export const COST_GROWTH_RATE = 1.15;
 export const MANAGER_INCOME_MULTIPLIER = 1.25;
 export const MANAGER_UPGRADED_MULTIPLIER = 1.35;
@@ -45,6 +49,20 @@ export const MAX_STAFF_TRAINING_LEVEL = 5;
 export const MAX_BUSINESS_MODERNIZATION_TIER = 5;
 export const MODERNIZATION_BONUS_PER_TIER = 0.3;
 export const ASSET_LIQUIDATION_RATE = 0.95;
+export const MAX_COUNTRY_BRANCH_LEVEL = 5;
+export const MAX_BRANCH_OPERATING_LEVEL = 5;
+export const MAX_LOCAL_TRAINING_LEVEL = 5;
+export const MAX_LOCAL_WORKERS_PER_COUNTRY = 40;
+export const MAX_LOCAL_SPECIALISTS_PER_COUNTRY = 15;
+export const MAX_LOCAL_MANAGERS_PER_COUNTRY = 10;
+export const MIN_LOCAL_SALARY_MULTIPLIER = 0.75;
+export const MAX_LOCAL_SALARY_MULTIPLIER = 1.5;
+export const MIN_BRANCH_PRICE_MULTIPLIER = 0.8;
+export const MAX_BRANCH_PRICE_MULTIPLIER = 1.3;
+export const COUNTRY_EVENT_COOLDOWN_SECONDS = 50;
+export const MAX_ACTIVE_COUNTRY_EVENTS = 2;
+export const MAX_EXPANSION_INVESTMENT_HISTORY = 40;
+export const MAX_INTL_HISTORY_POINTS = 36;
 
 export const BUSINESSES: readonly BusinessConfig[] = [
   {
@@ -654,3 +672,177 @@ export function checkUpgradeUnlock(state: GameState, id: UpgradeId): boolean {
       return false;
   }
 }
+
+export const INTERNATIONAL_RESEARCH_NODES: readonly IntlResearchConfig[] = [
+  {
+    id: 'global_market_intel',
+    name: 'Global Market Intelligence',
+    costCash: 10000,
+    costRP: 15,
+    requires: [],
+    minCountriesEntered: 1,
+    desc: 'Deep international market intelligence improves expansion ROI and accelerates new country launches.',
+    effects: ['-15% country expansion cash cost', '+15% revenue in Tier 1–2 branches'],
+    branchRevenueMultiplier: 1.08,
+    expansionCostDiscount: 0.15,
+    tier: 1,
+  },
+  {
+    id: 'intl_logistics',
+    name: 'International Logistics',
+    costCash: 50000,
+    costRP: 35,
+    requires: ['global_market_intel'],
+    minCountriesEntered: 2,
+    desc: 'Cross-border freight routing trims local operating overhead across all overseas branches.',
+    effects: ['-15% branch operating costs', '+10% international branch revenue'],
+    branchRevenueMultiplier: 1.1,
+    operatingCostReduction: 0.15,
+    tier: 2,
+  },
+  {
+    id: 'cross_border_mgmt',
+    name: 'Cross-Border Management',
+    costCash: 150000,
+    costRP: 55,
+    requires: ['global_market_intel'],
+    minCountriesEntered: 2,
+    desc: 'Standardized multinational playbooks amplify local employee productivity across every branch.',
+    effects: ['+25% local employee productivity', '+8% international branch revenue'],
+    branchRevenueMultiplier: 1.08,
+    staffProductivityBonus: 0.25,
+    tier: 2,
+  },
+  {
+    id: 'global_brand',
+    name: 'Global Brand Recognition',
+    costCash: 500000,
+    costRP: 90,
+    requires: ['intl_logistics', 'cross_border_mgmt'],
+    minCountriesEntered: 4,
+    desc: 'Worldwide brand equity lifts customer willingness-to-pay and expands country market share.',
+    effects: ['+20% international branch revenue', '+10% market share competitiveness'],
+    branchRevenueMultiplier: 1.2,
+    tier: 3,
+  },
+  {
+    id: 'intl_tax_opt',
+    name: 'International Tax Optimization',
+    costCash: 2000000,
+    costRP: 130,
+    requires: ['intl_logistics'],
+    minCountriesEntered: 4,
+    desc: 'Compliant cross-border treasury structuring reduces effective foreign corporate tax rates.',
+    effects: ['-20% effective foreign corporate tax rate', '+5% international branch revenue'],
+    branchRevenueMultiplier: 1.05,
+    taxReduction: 0.2,
+    tier: 3,
+  },
+  {
+    id: 'adv_market_analytics',
+    name: 'Advanced Market Analytics',
+    costCash: 10000000,
+    costRP: 180,
+    requires: ['global_brand', 'intl_tax_opt'],
+    minCountriesEntered: 6,
+    desc: 'Predictive local demand modeling maximizes sector synergies and pricing efficiency worldwide.',
+    effects: ['+15% international branch revenue', '+10% country sector opportunity synergy'],
+    branchRevenueMultiplier: 1.15,
+    synergyBonus: 0.1,
+    tier: 4,
+  },
+] as const;
+
+export const INTL_RESEARCH_MAP: Record<IntlResearchId, IntlResearchConfig> =
+  INTERNATIONAL_RESEARCH_NODES.reduce((acc, item) => {
+    acc[item.id] = item;
+    return acc;
+  }, {} as Record<IntlResearchId, IntlResearchConfig>);
+
+export const COUNTRY_EVENTS: readonly CountryEventConfig[] = [
+  {
+    id: 'economic_boom',
+    name: 'Economic Boom',
+    desc: '+30% local demand across all branches in the affected country.',
+    durationSeconds: 60,
+    demandMultiplier: 1.3,
+    operatingCostMultiplier: 1,
+    taxRateDelta: 0,
+    specialtySectorMultiplier: 1,
+    isPositive: true,
+  },
+  {
+    id: 'market_slowdown',
+    name: 'Market Slowdown',
+    desc: '-20% local consumer demand temporarily cools branch revenue.',
+    durationSeconds: 45,
+    demandMultiplier: 0.8,
+    operatingCostMultiplier: 1,
+    taxRateDelta: 0,
+    specialtySectorMultiplier: 1,
+    isPositive: false,
+  },
+  {
+    id: 'tax_reform',
+    name: 'Corporate Tax Reform',
+    desc: '-5pp effective corporate tax rate for branches operating locally.',
+    durationSeconds: 60,
+    demandMultiplier: 1,
+    operatingCostMultiplier: 1,
+    taxRateDelta: -0.05,
+    specialtySectorMultiplier: 1,
+    isPositive: true,
+  },
+  {
+    id: 'cost_surge',
+    name: 'Operating Cost Surge',
+    desc: '+25% local utility & lease operating cost factor temporarily.',
+    durationSeconds: 45,
+    demandMultiplier: 1,
+    operatingCostMultiplier: 1.25,
+    taxRateDelta: 0,
+    specialtySectorMultiplier: 1,
+    isPositive: false,
+  },
+  {
+    id: 'demand_spike',
+    name: 'Consumer Demand Spike',
+    desc: '+35% surging local demand across active consumer & enterprise lines.',
+    durationSeconds: 50,
+    demandMultiplier: 1.35,
+    operatingCostMultiplier: 1,
+    taxRateDelta: 0,
+    specialtySectorMultiplier: 1,
+    isPositive: true,
+  },
+  {
+    id: 'sector_wave',
+    name: 'Industry Growth Wave',
+    desc: '+35% specialty sector output boost for priority industries in this country.',
+    durationSeconds: 55,
+    demandMultiplier: 1.05,
+    operatingCostMultiplier: 1,
+    taxRateDelta: 0,
+    specialtySectorMultiplier: 1.35,
+    isPositive: true,
+  },
+  {
+    id: 'trade_disruption',
+    name: 'Regional Trade Disruption',
+    desc: '-15% local demand and +15% freight operating overhead.',
+    durationSeconds: 40,
+    demandMultiplier: 0.85,
+    operatingCostMultiplier: 1.15,
+    taxRateDelta: 0,
+    specialtySectorMultiplier: 1,
+    isPositive: false,
+  },
+] as const;
+
+export const COUNTRY_EVENT_MAP: Record<CountryEventId, CountryEventConfig> = COUNTRY_EVENTS.reduce(
+  (acc, item) => {
+    acc[item.id] = item;
+    return acc;
+  },
+  {} as Record<CountryEventId, CountryEventConfig>
+);

@@ -1,10 +1,22 @@
+import { AI_DIFFICULTY_MAP } from './competitionData';
+import {
+  advanceOfflineAICompetition,
+  sanitizeAICompetitionState,
+} from './competitionEngine';
 import {
   ACHIEVEMENTS,
+  ASSET_CLASSES,
   BUSINESSES,
+  BUSINESS_MAP,
+  COUNTRY_EVENT_MAP,
   CURRENT_SAVE_VERSION,
+  INTL_RESEARCH_MAP,
   LOAN_INTEREST_RATE,
   MARKET_EVENT_COOLDOWN_SECONDS,
   MARKET_EVENT_MAP,
+  MAX_BRANCH_OPERATING_LEVEL,
+  MAX_BUSINESS_MODERNIZATION_TIER,
+  MAX_COUNTRY_BRANCH_LEVEL,
   MAX_STAFF_TRAINING_LEVEL,
   OFFLINE_CAP_SECONDS,
   REGIONS,
@@ -19,17 +31,23 @@ import {
 } from './data';
 import { MAX_SAFE_FINITE_MONEY } from './economyMath';
 import {
+  calcOfflineProgressTotals,
   calcResearchPerSecond,
   calcTotalPerSecond,
   createEmptyAchievements,
+  createEmptyAssetPortfolio,
+  createEmptyModernization,
   createEmptyRivals,
   createInitialGameState,
   getOfflineRateFactor,
 } from './engine';
+import { COUNTRY_MARKET_MAP } from './globalData';
+import { sanitizeGlobalExpansionState } from './globalEngine';
 import type {
   ActiveMarketEvent,
   BusinessId,
   BusinessState,
+  GameSettings,
   GameState,
   MarketEventId,
   RegionId,
@@ -201,6 +219,243 @@ export function parseAndValidateSave(
       return { ok: false, reason: 'corrupt_fields' };
     }
   }
+  if (parsed.businessModernization !== undefined) {
+    if (!isPlainObject(parsed.businessModernization)) {
+      return { ok: false, reason: 'corrupt_fields' };
+    }
+    for (const b of BUSINESSES) {
+      const val = parsed.businessModernization[b.id];
+      if (val !== undefined && (!isValidNonNegNumber(val) || val > MAX_BUSINESS_MODERNIZATION_TIER)) {
+        return { ok: false, reason: 'corrupt_fields' };
+      }
+    }
+  }
+  if (parsed.assetPortfolio !== undefined) {
+    if (!isPlainObject(parsed.assetPortfolio)) {
+      return { ok: false, reason: 'corrupt_fields' };
+    }
+    for (const asset of ASSET_CLASSES) {
+      const val = parsed.assetPortfolio[asset.id];
+      if (val !== undefined && !isValidNonNegNumber(val)) {
+        return { ok: false, reason: 'corrupt_fields' };
+      }
+    }
+  }
+  if (parsed.settings !== undefined) {
+    if (!isPlainObject(parsed.settings)) {
+      return { ok: false, reason: 'corrupt_fields' };
+    }
+    for (const key of ['soundMuted', 'showParticles', 'confirmPrestige'] as const) {
+      if (parsed.settings[key] !== undefined && typeof parsed.settings[key] !== 'boolean') {
+        return { ok: false, reason: 'corrupt_fields' };
+      }
+    }
+  }
+  if (parsed.aiCompetition !== undefined) {
+    if (!isPlainObject(parsed.aiCompetition)) {
+      return { ok: false, reason: 'corrupt_fields' };
+    }
+    const rawAi = parsed.aiCompetition;
+    if (
+      rawAi.difficulty !== undefined &&
+      (typeof rawAi.difficulty !== 'string' || !(rawAi.difficulty in AI_DIFFICULTY_MAP))
+    ) {
+      return { ok: false, reason: 'corrupt_fields' };
+    }
+    if (rawAi.simClockSeconds !== undefined && !isValidNonNegNumber(rawAi.simClockSeconds)) {
+      return { ok: false, reason: 'corrupt_fields' };
+    }
+    if (rawAi.playerReputation !== undefined && !isValidNonNegNumber(rawAi.playerReputation)) {
+      return { ok: false, reason: 'corrupt_fields' };
+    }
+    if (rawAi.competitors !== undefined && !isPlainObject(rawAi.competitors)) {
+      return { ok: false, reason: 'corrupt_fields' };
+    }
+    if (rawAi.playerPrices !== undefined && !isPlainObject(rawAi.playerPrices)) {
+      return { ok: false, reason: 'corrupt_fields' };
+    }
+    if (rawAi.activityFeed !== undefined && !Array.isArray(rawAi.activityFeed)) {
+      return { ok: false, reason: 'corrupt_fields' };
+    }
+    if (rawAi.acquisitionHistory !== undefined && !Array.isArray(rawAi.acquisitionHistory)) {
+      return { ok: false, reason: 'corrupt_fields' };
+    }
+  }
+  if (parsed.globalExpansion !== undefined) {
+    if (!isPlainObject(parsed.globalExpansion)) {
+      return { ok: false, reason: 'corrupt_fields' };
+    }
+    const rawGlobal = parsed.globalExpansion;
+    const isLegacyV7Shape =
+      rawGlobal.countries === undefined &&
+      rawGlobal.branches !== undefined &&
+      isPlainObject(rawGlobal.branches);
+
+    if (isLegacyV7Shape) {
+      for (const [countryKey, branchVal] of Object.entries(
+        rawGlobal.branches as Record<string, unknown>
+      )) {
+        if (!(countryKey in COUNTRY_MARKET_MAP) || !isPlainObject(branchVal)) {
+          return { ok: false, reason: 'corrupt_fields' };
+        }
+        if (branchVal.opened !== undefined && typeof branchVal.opened !== 'boolean') {
+          return { ok: false, reason: 'corrupt_fields' };
+        }
+        if (
+          branchVal.level !== undefined &&
+          (!isValidNonNegNumber(branchVal.level) || branchVal.level > MAX_COUNTRY_BRANCH_LEVEL)
+        ) {
+          return { ok: false, reason: 'corrupt_fields' };
+        }
+        if (
+          branchVal.opened === false &&
+          typeof branchVal.level === 'number' &&
+          branchVal.level > 0
+        ) {
+          return { ok: false, reason: 'corrupt_fields' };
+        }
+        if (
+          branchVal.assignedBusinessId !== undefined &&
+          branchVal.assignedBusinessId !== null &&
+          (typeof branchVal.assignedBusinessId !== 'string' ||
+            !(branchVal.assignedBusinessId in BUSINESS_MAP))
+        ) {
+          return { ok: false, reason: 'corrupt_fields' };
+        }
+      }
+    } else {
+      if (rawGlobal.countries !== undefined) {
+        if (!isPlainObject(rawGlobal.countries)) {
+          return { ok: false, reason: 'corrupt_fields' };
+        }
+        for (const [countryKey, cVal] of Object.entries(rawGlobal.countries)) {
+          if (!(countryKey in COUNTRY_MARKET_MAP) || !isPlainObject(cVal)) {
+            return { ok: false, reason: 'corrupt_fields' };
+          }
+          if (cVal.entered !== undefined && typeof cVal.entered !== 'boolean') {
+            return { ok: false, reason: 'corrupt_fields' };
+          }
+          if (cVal.enteredAt !== undefined && !isValidNonNegNumber(cVal.enteredAt)) {
+            return { ok: false, reason: 'corrupt_fields' };
+          }
+          if (cVal.investedCash !== undefined && !isValidNonNegNumber(cVal.investedCash)) {
+            return { ok: false, reason: 'corrupt_fields' };
+          }
+          if (cVal.investedRP !== undefined && !isValidNonNegNumber(cVal.investedRP)) {
+            return { ok: false, reason: 'corrupt_fields' };
+          }
+          if (cVal.localStaff !== undefined) {
+            if (!isPlainObject(cVal.localStaff)) {
+              return { ok: false, reason: 'corrupt_fields' };
+            }
+            for (const key of ['workers', 'specialists', 'managers', 'trainingLevel'] as const) {
+              if (cVal.localStaff[key] !== undefined && !isValidNonNegNumber(cVal.localStaff[key])) {
+                return { ok: false, reason: 'corrupt_fields' };
+              }
+            }
+            if (
+              cVal.localStaff.salaryMultiplier !== undefined &&
+              (!isValidNonNegNumber(cVal.localStaff.salaryMultiplier) ||
+                cVal.localStaff.salaryMultiplier <= 0)
+            ) {
+              return { ok: false, reason: 'corrupt_fields' };
+            }
+          }
+        }
+      }
+
+      if (rawGlobal.branches !== undefined) {
+        if (!Array.isArray(rawGlobal.branches)) {
+          return { ok: false, reason: 'corrupt_fields' };
+        }
+        for (const item of rawGlobal.branches) {
+          if (!isPlainObject(item)) {
+            return { ok: false, reason: 'corrupt_fields' };
+          }
+          if (typeof item.countryId !== 'string' || !(item.countryId in COUNTRY_MARKET_MAP)) {
+            return { ok: false, reason: 'corrupt_fields' };
+          }
+          if (typeof item.businessId !== 'string' || !(item.businessId in BUSINESS_MAP)) {
+            return { ok: false, reason: 'corrupt_fields' };
+          }
+          if (
+            item.operatingLevel !== undefined &&
+            (!isValidNonNegNumber(item.operatingLevel) ||
+              item.operatingLevel > MAX_BRANCH_OPERATING_LEVEL)
+          ) {
+            return { ok: false, reason: 'corrupt_fields' };
+          }
+          if (
+            item.upgradeLevel !== undefined &&
+            (!isValidNonNegNumber(item.upgradeLevel) ||
+              item.upgradeLevel > MAX_COUNTRY_BRANCH_LEVEL)
+          ) {
+            return { ok: false, reason: 'corrupt_fields' };
+          }
+          if (
+            item.priceMultiplier !== undefined &&
+            (!isValidNonNegNumber(item.priceMultiplier) || item.priceMultiplier <= 0)
+          ) {
+            return { ok: false, reason: 'corrupt_fields' };
+          }
+          if (item.assignedWorkers !== undefined && !isValidNonNegNumber(item.assignedWorkers)) {
+            return { ok: false, reason: 'corrupt_fields' };
+          }
+          if (
+            item.status !== undefined &&
+            item.status !== 'active' &&
+            item.status !== 'paused'
+          ) {
+            return { ok: false, reason: 'corrupt_fields' };
+          }
+        }
+      }
+
+      if (rawGlobal.research !== undefined) {
+        if (!isPlainObject(rawGlobal.research)) {
+          return { ok: false, reason: 'corrupt_fields' };
+        }
+        for (const [rKey, rVal] of Object.entries(rawGlobal.research)) {
+          if (!(rKey in INTL_RESEARCH_MAP) || typeof rVal !== 'boolean') {
+            return { ok: false, reason: 'corrupt_fields' };
+          }
+        }
+      }
+
+      if (rawGlobal.activeCountryEvents !== undefined) {
+        if (!Array.isArray(rawGlobal.activeCountryEvents)) {
+          return { ok: false, reason: 'corrupt_fields' };
+        }
+        for (const ev of rawGlobal.activeCountryEvents) {
+          if (!isPlainObject(ev)) {
+            return { ok: false, reason: 'corrupt_fields' };
+          }
+          if (typeof ev.id !== 'string' || !(ev.id in COUNTRY_EVENT_MAP)) {
+            return { ok: false, reason: 'corrupt_fields' };
+          }
+          if (typeof ev.countryId !== 'string' || !(ev.countryId in COUNTRY_MARKET_MAP)) {
+            return { ok: false, reason: 'corrupt_fields' };
+          }
+          if (ev.remainingSeconds !== undefined && !isValidNonNegNumber(ev.remainingSeconds)) {
+            return { ok: false, reason: 'corrupt_fields' };
+          }
+        }
+      }
+
+      if (
+        rawGlobal.countryEventCooldownSeconds !== undefined &&
+        !isValidNonNegNumber(rawGlobal.countryEventCooldownSeconds)
+      ) {
+        return { ok: false, reason: 'corrupt_fields' };
+      }
+      if (rawGlobal.investmentHistory !== undefined && !Array.isArray(rawGlobal.investmentHistory)) {
+        return { ok: false, reason: 'corrupt_fields' };
+      }
+      if (rawGlobal.intlHistory !== undefined && !Array.isArray(rawGlobal.intlHistory)) {
+        return { ok: false, reason: 'corrupt_fields' };
+      }
+    }
+  }
   const businesses = {} as Record<BusinessId, BusinessState>;
   const rawBiz = isPlainObject(parsed.businesses) ? parsed.businesses : {};
 
@@ -346,6 +601,37 @@ export function parseAndValidateSave(
       : 0;
   const effectiveLastSave = hasValidLastSave ? Math.max(validLastSave, safeMinClaim) : now;
 
+  const businessModernization = createEmptyModernization();
+  const rawMod = isPlainObject(parsed.businessModernization) ? parsed.businessModernization : {};
+  for (const b of BUSINESSES) {
+    if (businesses[b.id].owned > 0) {
+      businessModernization[b.id] = Math.min(
+        MAX_BUSINESS_MODERNIZATION_TIER,
+        Math.floor(safeOptionalNonNegNumber(rawMod[b.id], 0))
+      );
+    }
+  }
+
+  const assetPortfolio = createEmptyAssetPortfolio();
+  const rawPortfolio = isPlainObject(parsed.assetPortfolio) ? parsed.assetPortfolio : {};
+  for (const asset of ASSET_CLASSES) {
+    assetPortfolio[asset.id] = Math.floor(safeOptionalNonNegNumber(rawPortfolio[asset.id], 0));
+  }
+
+  const rawSettings = isPlainObject(parsed.settings) ? parsed.settings : {};
+  const settings: GameSettings = {
+    soundMuted: rawSettings.soundMuted === true,
+    showParticles: rawSettings.showParticles !== false,
+    confirmPrestige: rawSettings.confirmPrestige !== false,
+  };
+
+  const aiCompetition = sanitizeAICompetitionState(parsed.aiCompetition, rivalsAcquired);
+  const globalExpansion = sanitizeGlobalExpansionState(
+    parsed.globalExpansion,
+    businesses,
+    sourceVersion
+  );
+
   const baseState: GameState = {
     saveVersion: CURRENT_SAVE_VERSION,
     money,
@@ -372,17 +658,18 @@ export function parseAndValidateSave(
     rivalsAcquired,
     activeEvent,
     eventCooldownSeconds,
+    businessModernization,
+    assetPortfolio,
+    settings,
+    aiCompetition,
+    globalExpansion,
   };
 
   const diffSeconds = Math.max(0, (now - effectiveLastSave) / 1000);
   const cappedSeconds = Math.min(diffSeconds, OFFLINE_CAP_SECONDS);
   const offlineRate = getOfflineRateFactor(baseState);
-  const perSecond = calcTotalPerSecond(baseState);
-  const grossOfflineEarned = cappedSeconds * perSecond * offlineRate;
-  const offlineInterest = baseState.loanPrincipal * LOAN_INTEREST_RATE * cappedSeconds;
-  const netDelta = grossOfflineEarned - offlineInterest;
-  const offlineEarned = netDelta > 0 ? netDelta : 0;
-  const offlineRP = cappedSeconds * calcResearchPerSecond(baseState) * offlineRate;
+  const { netDelta, offlineEarned, offlineRP, decayedCountryEvents } =
+    calcOfflineProgressTotals(baseState, cappedSeconds, offlineRate);
 
   if (netDelta >= 0 && netDelta > 0) {
     baseState.money += netDelta;
@@ -400,10 +687,23 @@ export function parseAndValidateSave(
     baseState.researchPoints += offlineRP;
   }
 
+  const afterAI =
+    cappedSeconds > 0 ? advanceOfflineAICompetition(baseState, cappedSeconds) : baseState;
+  const finalState: GameState =
+    cappedSeconds > 0 && afterAI.globalExpansion.activeCountryEvents.length > 0
+      ? {
+          ...afterAI,
+          globalExpansion: {
+            ...afterAI.globalExpansion,
+            activeCountryEvents: decayedCountryEvents,
+          },
+        }
+      : afterAI;
+
   return {
     ok: true,
     sourceVersion,
-    state: baseState,
+    state: finalState,
     offlineEarned,
     offlineSeconds: offlineEarned > 0 ? cappedSeconds : 0,
   };

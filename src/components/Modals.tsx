@@ -3,13 +3,18 @@ import {
   AlertTriangle,
   ArrowUpCircle,
   Check,
+  Cloud,
   Copy,
   Crown,
   Download,
+  LogIn,
+  LogOut,
+  RefreshCw,
   Settings,
   Upload,
   X,
 } from 'lucide-react';
+import type { CloudSyncStatus } from './TopHud';
 import {
   BUSINESS_MAP,
   MAX_BUSINESS_MODERNIZATION_TIER,
@@ -392,6 +397,14 @@ interface SettingsModalProps {
   open: boolean;
   state: GameState;
   exportJson: string;
+  cloudUser: { uid: string; email: string | null; displayName: string | null } | null;
+  cloudSyncStatus: CloudSyncStatus;
+  cloudSyncError: string | null;
+  lastCloudSyncAt: number | null;
+  onCloudSignIn: () => void;
+  onCloudSignOut: () => void;
+  onCloudSyncNow: () => void;
+  onCloudPullNow: () => void;
   onClose: () => void;
   onUpdateSettings: (partial: Partial<GameSettings>) => void;
   onImportSave: (rawJson: string) => { ok: boolean; message: string };
@@ -401,6 +414,14 @@ export function SettingsModal({
   open,
   state,
   exportJson,
+  cloudUser,
+  cloudSyncStatus,
+  cloudSyncError,
+  lastCloudSyncAt,
+  onCloudSignIn,
+  onCloudSignOut,
+  onCloudSyncNow,
+  onCloudPullNow,
   onClose,
   onUpdateSettings,
   onImportSave,
@@ -506,6 +527,106 @@ export function SettingsModal({
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
+        </div>
+
+        {/* Cloud Saves & Account Sync */}
+        <div className="rounded-xl bg-[#0B1324] border border-sky-500/30 p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-display font-bold text-xs uppercase tracking-wide text-sky-300 flex items-center gap-1.5">
+              <Cloud className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Cloud Saves & Sync</span>
+            </h3>
+            {cloudUser && (
+              <span
+                className={`text-[11px] font-mono px-2 py-0.5 rounded border ${
+                  cloudSyncStatus === 'error'
+                    ? 'bg-rose-950/60 border-rose-500/40 text-rose-200'
+                    : cloudSyncStatus === 'syncing'
+                    ? 'bg-sky-950/60 border-sky-500/40 text-sky-200'
+                    : 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
+                }`}
+              >
+                {cloudSyncStatus === 'syncing'
+                  ? 'Syncing...'
+                  : cloudSyncStatus === 'error'
+                  ? 'Sync Issue'
+                  : 'Synced'}
+              </span>
+            )}
+          </div>
+
+          {!cloudUser ? (
+            <div className="space-y-2.5">
+              <p className="text-xs text-slate-400">
+                Sign in with Google to save your Business Empire permanently across URLs, browsers, and devices.
+              </p>
+              <button
+                type="button"
+                data-testid="settings-cloud-signin-btn"
+                onClick={onCloudSignIn}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold bg-sky-500 text-slate-950 hover:bg-sky-400 transition-colors cursor-pointer"
+              >
+                <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Sign In with Google</span>
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div>
+                  <div className="font-semibold text-slate-100">
+                    {cloudUser.displayName || 'Google Account'}
+                  </div>
+                  <div className="text-slate-400 font-mono text-[11px]">
+                    {cloudUser.email || cloudUser.uid}
+                  </div>
+                </div>
+                {lastCloudSyncAt && (
+                  <div className="text-[11px] text-slate-400 font-mono">
+                    Last synced: {new Date(lastCloudSyncAt).toLocaleTimeString()}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="settings-cloud-sync-btn"
+                  onClick={onCloudSyncNow}
+                  disabled={cloudSyncStatus === 'syncing'}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-500 text-slate-950 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 transition-colors cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Sync Now</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="settings-cloud-pull-btn"
+                  onClick={onCloudPullNow}
+                  disabled={cloudSyncStatus === 'syncing'}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#182640] text-slate-200 border border-slate-700 hover:border-sky-400 disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  <Cloud className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Load From Cloud</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="settings-cloud-signout-btn"
+                  onClick={onCloudSignOut}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-950/60 text-rose-200 border border-rose-800/60 hover:bg-rose-900/70 transition-colors cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Sign Out</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {cloudSyncError && (
+            <div className="px-3 py-2 rounded-lg text-xs bg-rose-950/60 border border-rose-500/40 text-rose-200">
+              {cloudSyncError}
+            </div>
+          )}
         </div>
 
         {/* Gameplay Preferences */}

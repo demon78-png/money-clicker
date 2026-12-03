@@ -25,6 +25,7 @@ interface SidebarNavProps {
   researchPoints: number;
   staffCount: number;
   unlockedRegionsCount: number;
+  enteredCountriesCount?: number;
   readyAchievementsCount: number;
   achievementsClaimedCount: number;
   totalAchievementsCount: number;
@@ -60,6 +61,7 @@ export function SidebarNav({
   researchPoints,
   staffCount,
   unlockedRegionsCount,
+  enteredCountriesCount,
   readyAchievementsCount,
   achievementsClaimedCount,
   totalAchievementsCount,
@@ -71,7 +73,11 @@ export function SidebarNav({
     if (id === 'businesses') return `${totalBusinessesOwned}`;
     if (id === 'employees') return `${staffCount}`;
     if (id === 'research') return `${Math.floor(researchPoints)} RP`;
-    if (id === 'global') return `${unlockedRegionsCount}/6`;
+    if (id === 'global') {
+      return enteredCountriesCount !== undefined
+        ? `${enteredCountriesCount}/20`
+        : `${unlockedRegionsCount}/6`;
+    }
     if (id === 'competition' && playerMarketRank !== undefined) return `#${playerMarketRank}`;
     if (id === 'upgrades') {
       return affordableUpgradesCount > 0

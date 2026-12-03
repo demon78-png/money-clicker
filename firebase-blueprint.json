@@ -1,0 +1,76 @@
+{
+  "entities": {
+    "EmpireSave": {
+      "title": "EmpireSave",
+      "description": "Cloud-synced Business Empire save snapshot owned exclusively by a verified user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the save owner."
+        },
+        "saveVersion": {
+          "type": "integer",
+          "description": "Business Empire schema version of the stored snapshot."
+        },
+        "money": {
+          "type": "number",
+          "description": "Current liquid cash balance at save time."
+        },
+        "prestigePoints": {
+          "type": "integer",
+          "description": "Total prestige points accumulated by the empire."
+        },
+        "empireLevel": {
+          "type": "integer",
+          "description": "Computed corporate empire level (1-1000)."
+        },
+        "netWorth": {
+          "type": "number",
+          "description": "Total calculated net worth across cash, assets, portfolio, and debt."
+        },
+        "playTimeSeconds": {
+          "type": "number",
+          "description": "Cumulative play time in seconds."
+        },
+        "gameState": {
+          "type": "object",
+          "description": "Full sanitized native map representation of the Business Empire GameState."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the cloud save record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest cloud save update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "saveVersion",
+        "money",
+        "prestigePoints",
+        "empireLevel",
+        "netWorth",
+        "playTimeSeconds",
+        "gameState",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/empires/{userId}": {
+      "schema": {
+        "$ref": "#/entities/EmpireSave"
+      },
+      "description": "Per-user Business Empire cloud save document keyed strictly by the owner's Firebase Auth UID."
+    }
+  }
+}

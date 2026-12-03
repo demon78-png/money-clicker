@@ -1,19 +1,38 @@
 import React, { useState } from 'react';
-import { CheckCircle2, FlaskConical, Lock } from 'lucide-react';
-import { RESEARCH_MAP, RESEARCH_NODES } from '../game/data';
-import { calcResearchMultiplier, calcResearchPerSecond, isResearchUnlocked } from '../game/engine';
-import type { GameState, ResearchId } from '../game/types';
+import { Check, CheckCircle2, FlaskConical, Globe, Lock } from 'lucide-react';
+import {
+  INTERNATIONAL_RESEARCH_NODES,
+  INTL_RESEARCH_MAP,
+  RESEARCH_MAP,
+  RESEARCH_NODES,
+} from '../game/data';
+import {
+  calcResearchMultiplier,
+  calcResearchPerSecond,
+  formatMoney,
+  isIntlResearchUnlocked,
+  isResearchUnlocked,
+} from '../game/engine';
+import type { GameState, IntlResearchId, ResearchId } from '../game/types';
 
 interface ResearchPanelProps {
   state: GameState;
   onBuyResearch: (id: ResearchId) => void;
+  onBuyIntlResearch?: (id: IntlResearchId) => void;
 }
 
-export function ResearchPanel({ state, onBuyResearch }: ResearchPanelProps) {
+export function ResearchPanel({
+  state,
+  onBuyResearch,
+  onBuyIntlResearch,
+}: ResearchPanelProps) {
   const [selectedId, setSelectedId] = useState<ResearchId>('supply_chain');
 
   const selectedNode = RESEARCH_MAP[selectedId];
   const completedCount = RESEARCH_NODES.filter((n) => state.research[n.id]).length;
+  const intlCompletedCount = INTERNATIONAL_RESEARCH_NODES.filter(
+    (n) => state.globalExpansion?.research?.[n.id]
+  ).length;
   const rpPerMin = calcResearchPerSecond(state) * 60;
   const researchMult = calcResearchMultiplier(state);
 
@@ -195,6 +214,94 @@ export function ResearchPanel({ state, onBuyResearch }: ResearchPanelProps) {
           </button>
         </div>
       </div>
+
+      {/* Milestone 5: International Expansion Research */}
+      <div className="rounded-xl bg-[#111B2E] border border-slate-800 p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Globe className="w-4 h-4 text-sky-400" aria-hidden="true" />
+            <div>
+              <h3 className="font-display font-bold text-sm text-slate-100">
+                International Expansion Technologies
+              </h3>
+              <p className="text-xs text-slate-400">
+                Specialized global operations technologies unlocked by entering foreign markets.
+              </p>
+            </div>
+          </div>
+          <span className="font-mono tabular-nums text-xs text-sky-300 font-semibold">
+            {intlCompletedCount}/{INTERNATIONAL_RESEARCH_NODES.length} completed
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {INTERNATIONAL_RESEARCH_NODES.map((node) => {
+            const owned = Boolean(state.globalExpansion?.research?.[node.id]);
+            const unlocked = isIntlResearchUnlocked(state, node.id);
+            const affordable =
+              state.money >= node.costCash && state.researchPoints >= node.costRP;
+            const canBuy = Boolean(onBuyIntlResearch) && !owned && unlocked && affordable;
+
+            return (
+              <div
+                key={node.id}
+                className={`rounded-xl border p-4 flex flex-col justify-between gap-3 ${
+                  owned
+                    ? 'bg-emerald-950/20 border-emerald-500/40'
+                    : 'bg-[#0B1324] border-slate-800'
+                }`}
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="text-[11px] font-mono text-slate-400">
+                        Tier {node.tier} · Min {node.minCountriesEntered}{' '}
+                        {node.minCountriesEntered === 1 ? 'country' : 'countries'}
+                      </div>
+                      <div className="font-display font-bold text-sm text-slate-100">
+                        {node.name}
+                      </div>
+                    </div>
+                    {owned && <Check className="w-4 h-4 text-emerald-400 shrink-0" />}
+                  </div>
+                  <p className="text-xs text-slate-300 leading-relaxed">{node.desc}</p>
+                  <ul className="space-y-0.5 text-[11px] text-emerald-300">
+                    {node.effects.map((eff) => (
+                      <li key={eff}>· {eff}</li>
+                    ))}
+                  </ul>
+                  {node.requires.length > 0 && (
+                    <div className="text-[11px] text-slate-400">
+                      Requires:{' '}
+                      {node.requires.map((req) => INTL_RESEARCH_MAP[req].name).join(' + ')}
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onBuyIntlResearch?.(node.id)}
+                  disabled={!canBuy}
+                  className={`w-full px-3 py-2 rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
+                    owned
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 cursor-default'
+                      : canBuy
+                      ? 'bg-sky-500 text-slate-950 hover:bg-sky-400 cursor-pointer'
+                      : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                  }`}
+                >
+                  {owned
+                    ? 'Researched'
+                    : !unlocked
+                    ? `Need ${node.minCountriesEntered} Countries & Prereqs`
+                    : `Research (${formatMoney(node.costCash)} · ${node.costRP} RP)`}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
     </section>
   );
 }
+

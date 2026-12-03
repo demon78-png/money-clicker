@@ -1,8 +1,12 @@
 import {
+  ASSET_CLASSES,
+  ASSET_CLASS_MAP,
   BUSINESSES,
   BUSINESS_MAP,
   COST_GROWTH_RATE,
   MARKET_EVENT_MAP,
+  MAX_BUSINESS_MODERNIZATION_TIER,
+  MODERNIZATION_BONUS_PER_TIER,
   REGIONS,
   REGION_MAP,
   RESEARCH_NODES,
@@ -10,6 +14,7 @@ import {
 } from './data';
 import type {
   ActiveMarketEvent,
+  AssetClassId,
   BusinessId,
   BusinessState,
   RegionId,
@@ -184,4 +189,54 @@ export function calcBusinessAssetsValueShared(
     }
   }
   return clampFiniteMoney(businessAssets);
+}
+
+export function calcBusinessModernizationCostShared(
+  businessId: BusinessId,
+  currentTier: number
+): number {
+  const cfg = BUSINESS_MAP[businessId];
+  if (!cfg || !Number.isFinite(currentTier) || currentTier < 0) return 0;
+  const tier = Math.floor(currentTier);
+  if (tier >= MAX_BUSINESS_MODERNIZATION_TIER) return 0;
+  const cost = cfg.baseCost * 10 * Math.pow(4, tier);
+  if (!Number.isFinite(cost) || cost > MAX_SAFE_FINITE_MONEY) {
+    return MAX_SAFE_FINITE_MONEY;
+  }
+  return Math.floor(cost);
+}
+
+export function calcModernizationMultiplierShared(tier: number): number {
+  if (!Number.isFinite(tier) || tier <= 0) return 1;
+  const clampedTier = Math.min(MAX_BUSINESS_MODERNIZATION_TIER, Math.floor(tier));
+  return 1 + clampedTier * MODERNIZATION_BONUS_PER_TIER;
+}
+
+export function calcPortfolioValuationShared(
+  assetPortfolio: Record<AssetClassId, number> | undefined
+): number {
+  if (!assetPortfolio) return 0;
+  let total = 0;
+  for (const asset of ASSET_CLASSES) {
+    const qty = Math.max(0, Math.floor(assetPortfolio[asset.id] ?? 0));
+    if (qty > 0) {
+      total += qty * asset.unitPrice;
+    }
+  }
+  return clampFiniteMoney(total);
+}
+
+export function calcTotalPortfolioPerSecondShared(
+  assetPortfolio: Record<AssetClassId, number> | undefined
+): number {
+  if (!assetPortfolio) return 0;
+  let total = 0;
+  for (const asset of ASSET_CLASSES) {
+    const cfg = ASSET_CLASS_MAP[asset.id];
+    const qty = Math.max(0, Math.floor(assetPortfolio[asset.id] ?? 0));
+    if (cfg && qty > 0) {
+      total += qty * cfg.unitPrice * cfg.yieldRatePerSec;
+    }
+  }
+  return clampFiniteMoney(total);
 }

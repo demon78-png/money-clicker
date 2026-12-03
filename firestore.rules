@@ -1,0 +1,167 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidGameStateMap(gs) {
+      return gs is map &&
+        gs.keys().hasAll([
+          'saveVersion',
+          'money',
+          'businesses',
+          'settings',
+          'globalExpansion',
+          'aiCompetition'
+        ]) &&
+        gs.keys().hasOnly([
+          'saveVersion',
+          'money',
+          'prestigePoints',
+          'totalPrestiges',
+          'lifetimeEarned',
+          'lifetimeAllTimeEarned',
+          'totalClicks',
+          'playTimeSeconds',
+          'lastSave',
+          'businesses',
+          'upgrades',
+          'managers',
+          'offlineEarnings',
+          'researchPoints',
+          'staff',
+          'research',
+          'regions',
+          'treasuryInvested',
+          'rivalsDefeated',
+          'loanPrincipal',
+          'totalLoansRepaid',
+          'achievements',
+          'rivalsAcquired',
+          'activeEvent',
+          'eventCooldownSeconds',
+          'businessModernization',
+          'assetPortfolio',
+          'settings',
+          'aiCompetition',
+          'globalExpansion'
+        ]) &&
+        gs.saveVersion is int &&
+        gs.saveVersion >= 1 &&
+        gs.saveVersion <= 20 &&
+        gs.money is number &&
+        gs.money >= 0 &&
+        gs.businesses is map &&
+        gs.businesses.keys().size() <= 15 &&
+        gs.settings is map &&
+        gs.settings.keys().size() <= 10 &&
+        gs.globalExpansion is map &&
+        gs.aiCompetition is map;
+    }
+
+    function isValidEmpireSave(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'saveVersion',
+          'money',
+          'prestigePoints',
+          'empireLevel',
+          'netWorth',
+          'playTimeSeconds',
+          'gameState',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'saveVersion',
+          'money',
+          'prestigePoints',
+          'empireLevel',
+          'netWorth',
+          'playTimeSeconds',
+          'gameState',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        data.saveVersion is int &&
+        data.saveVersion >= 1 &&
+        data.saveVersion <= 20 &&
+        data.money is number &&
+        data.money >= 0 &&
+        data.prestigePoints is int &&
+        data.prestigePoints >= 0 &&
+        data.empireLevel is int &&
+        data.empireLevel >= 1 &&
+        data.empireLevel <= 1000 &&
+        data.netWorth is number &&
+        data.netWorth >= 0 &&
+        data.playTimeSeconds is number &&
+        data.playTimeSeconds >= 0 &&
+        isValidGameStateMap(data.gameState) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /empires/{userId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidEmpireSave(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidEmpireSave(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'saveVersion',
+          'money',
+          'prestigePoints',
+          'empireLevel',
+          'netWorth',
+          'playTimeSeconds',
+          'gameState',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+    }
+  }
+}

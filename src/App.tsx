@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from './firebase';
 import { AchievementsPanel } from './components/AchievementsPanel';
 import { BusinessGrid } from './components/BusinessGrid';
+import { CloudSyncModal } from './components/CloudSyncModal';
 import { CompetitionPanel } from './components/CompetitionPanel';
 import { EmployeesPanel } from './components/EmployeesPanel';
 import { EmpireHero } from './components/EmpireHero';
@@ -17,7 +20,7 @@ import { ParticleCanvas, type ParticleCanvasHandle } from './components/Particle
 import { ResearchPanel } from './components/ResearchPanel';
 import { SidebarNav } from './components/SidebarNav';
 import { StatsPanel } from './components/StatsPanel';
-import { TopHud } from './components/TopHud';
+import { TopHud, type CloudSyncStatus } from './components/TopHud';
 import { UpgradesPanel } from './components/UpgradesPanel';
 import {
   ACHIEVEMENTS,
@@ -25,6 +28,7 @@ import {
   ASSET_CLASS_MAP,
   BUSINESSES,
   BUSINESS_MAP,
+  INTL_RESEARCH_MAP,
   REGIONS,
   REGION_MAP,
   RESEARCH_MAP,
@@ -35,9 +39,13 @@ import {
 } from './game/data';
 import {
   acquireRival,
+  adjustBranchPrice,
+  adjustCountrySalary,
   applyClick,
+  assignWorkersToBranch,
   borrowLoan,
   buyBusiness,
+  buyIntlResearch,
   buyPortfolioAsset,
   buyResearch,
   buyUpgrade,
@@ -49,6 +57,7 @@ import {
   claimAllEligibleAchievements,
   claimRivalMilestone,
   createInitialGameState,
+  enterCountry,
   expandRegion,
   formatMoney,
   getGlobalMultiplier,
@@ -57,14 +66,22 @@ import {
   isAchievementEligible,
   isUpgradeUnlocked,
   modernizeBusiness,
+  openInternationalBranch,
   performPrestige,
   previewPrestige,
+  recruitAndAssignBranchWorker,
+  recruitLocalEmployee,
   repayLoan,
+  sanitizeLoadedState,
   sellPortfolioAsset,
   tickGame,
+  toggleInternationalBranchStatus,
   toggleManager,
   trainStaff,
   updateSettings,
+  upgradeBranchOperatingLevel,
+  upgradeInternationalBranch,
+  upgradeLocalStaffTraining,
   withdrawTreasury,
 } from './game/engine';
 import {
@@ -73,6 +90,18 @@ import {
   executeCompetitorBusinessAcquisition,
   setAIDifficulty,
 } from './game/competitionEngine';
+import {
+  fetchCloudEmpire,
+  saveCloudEmpire,
+  signInWithGoogleCloud,
+  signOutFromCloud,
+} from './game/cloudSync';
+import {
+  type CloudEmpireSummary,
+  decideCloudSignInAction,
+  isFreshLocalEmpire,
+} from './game/cloudSyncPayload';
+import { COUNTRY_MARKETS, COUNTRY_MARKET_MAP } from './game/globalData';
 import { soundEngine } from './game/sound';
 import {
   importSaveToStorage,
@@ -87,9 +116,12 @@ import type {
   AssetClassId,
   BusinessId,
   CompetitorId,
+  CountryId,
   FinancePoint,
   GameSettings,
   GameState,
+  IntlResearchId,
+  LocalStaffRole,
   NavTab,
   RegionId,
   ResearchId,
@@ -98,6 +130,63 @@ import type {
   StaffRole,
   UpgradeId,
 } from './game/types';
+
+interface CloudUserAccount {
+  uid: string;
+  email: string | null;
+  displayName: string | null;
+  emailVerified: boolean;
+}
+
+interface CloudConflictPrompt {
+  localSummary: CloudEmpireSummary;
+  cloudSummary: CloudEmpireSummary;
+  hydratedCloudState: GameState;
+  offlineEarned: number;
+  offlineSeconds: number;
+}
+
+const QUOTA_UPGRADE_URL =
+  'https://console.firebase.google.com/project/money-clicker-9a547/firestore/databases/-default-/data?openUpgradeDialog=true';
+
+function extractCloudErrorMessage(err: unknown): {
+  isPermission: boolean;
+  message: string;
+} {
+  const raw = err instanceof Error ? err.message : String(err);
+  let inner = raw;
+  try {
+    const parsed = JSON.parse(raw) as { error?: string };
+    if (parsed && typeof parsed.error === 'string') {
+      inner = parsed.error;
+    }
+  } catch {
+    // Non-JSON error string
+  }
+
+  if (
+    inner.includes('Missing or insufficient permissions') ||
+    inner.includes('permission-denied')
+  ) {
+    return { isPermission: true, message: inner };
+  }
+  if (inner.includes("Quota exceeded for quota metric 'Free daily read units")) {
+    return {
+      isPermission: false,
+      message: `Quota exceeded. Upgrade at ${QUOTA_UPGRADE_URL}`,
+    };
+  }
+  if (inner.includes('Quota exceeded')) {
+    return {
+      isPermission: false,
+      message: 'Quota exceeded for today. Your progress remains safely saved locally.',
+    };
+  }
+  return {
+    isPermission: false,
+    message: inner || 'Cloud sync failed. Progress remains saved locally.',
+  };
+}
 
 function loadInitialEmpire(): {
   state: GameState;
@@ -155,6 +244,13 @@ export default function App() {
   const [inspectedBusinessId, setInspectedBusinessId] = useState<BusinessId | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [cloudUser, setCloudUser] = useState<CloudUserAccount | null>(null);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>('idle');
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
+  const [lastCloudSyncAt, setLastCloudSyncAt] = useState<number | null>(null);
+  const [cloudConflict, setCloudConflict] = useState<CloudConflictPrompt | null>(null);
+  const [cloudModalBusy, setCloudModalBusy] = useState(false);
+  const [cloudFatalError, setCloudFatalError] = useState<Error | null>(null);
   const [financeHistory, setFinanceHistory] = useState<FinancePoint[]>(() => [
     {
       timestamp: Date.now(),
@@ -163,11 +259,23 @@ export default function App() {
     },
   ]);
 
+  if (cloudFatalError) {
+    throw cloudFatalError;
+  }
+
   const particleRef = useRef<ParticleCanvasHandle | null>(null);
   const latestStateRef = useRef<GameState>(gameState);
   latestStateRef.current = gameState;
   const allowAutoPersistRef = useRef<boolean>(allowAutoPersist);
   allowAutoPersistRef.current = allowAutoPersist;
+
+  const cloudUserRef = useRef<CloudUserAccount | null>(cloudUser);
+  cloudUserRef.current = cloudUser;
+  const cloudDocExistsRef = useRef<boolean>(false);
+  const cloudConflictRef = useRef<CloudConflictPrompt | null>(cloudConflict);
+  cloudConflictRef.current = cloudConflict;
+  const cloudSyncBusyRef = useRef<boolean>(false);
+  const cloudAutoSyncPausedRef = useRef<boolean>(false);
 
   const toastTimerRef = useRef<number | null>(null);
   const saveTimerRef = useRef<number | null>(null);
@@ -179,6 +287,79 @@ export default function App() {
       setToastMsg(null);
     }, 2200);
   }, []);
+
+  const applyCloudEmpireState = useCallback(
+    (
+      hydratedState: GameState,
+      offlineEarned: number,
+      offlineSeconds: number,
+      toastText?: string
+    ) => {
+      allowAutoPersistRef.current = true;
+      setAllowAutoPersist(true);
+      setSaveStatusBanner(null);
+      saveGameToStorage(window.localStorage, hydratedState, Date.now());
+      setGameState(hydratedState);
+      setOfflineBanner(
+        offlineEarned >= 0.01 ? { earned: offlineEarned, seconds: offlineSeconds } : null
+      );
+      setFinanceHistory([
+        {
+          timestamp: Date.now(),
+          netWorth: calcNetWorth(hydratedState),
+          perSecond: calcTotalPerSecond(hydratedState),
+        },
+      ]);
+      if (toastText) {
+        showToast(toastText);
+      }
+    },
+    [showToast]
+  );
+
+  const syncStateToCloud = useCallback(
+    async (
+      stateToSave: GameState,
+      notify = false,
+      forceEvenIfFresh = false
+    ): Promise<boolean> => {
+      const user = cloudUserRef.current;
+      if (!user || !user.emailVerified) return false;
+      if (cloudConflictRef.current) return false;
+      if (!forceEvenIfFresh && !allowAutoPersistRef.current) return false;
+      if (cloudSyncBusyRef.current) return false;
+
+      cloudSyncBusyRef.current = true;
+      setCloudSyncStatus('syncing');
+      setCloudSyncError(null);
+      try {
+        await saveCloudEmpire(user.uid, stateToSave, cloudDocExistsRef.current, Date.now());
+        cloudDocExistsRef.current = true;
+        cloudAutoSyncPausedRef.current = false;
+        setCloudSyncStatus('synced');
+        setLastCloudSyncAt(Date.now());
+        if (notify) {
+          showToast('Empire synced to Cloud Saves');
+        }
+        return true;
+      } catch (err) {
+        const classified = extractCloudErrorMessage(err);
+        if (classified.isPermission) {
+          setCloudFatalError(err instanceof Error ? err : new Error(String(err)));
+          return false;
+        }
+        setCloudSyncStatus('error');
+        setCloudSyncError(classified.message);
+        if (notify) {
+          showToast('Cloud sync failed — progress saved locally');
+        }
+        return false;
+      } finally {
+        cloudSyncBusyRef.current = false;
+      }
+    },
+    [showToast]
+  );
 
   const persistState = useCallback(
     (stateToSave: GameState, notify = false, forceManual = false) => {
@@ -207,7 +388,11 @@ export default function App() {
 
   const handleManualSave = useCallback(() => {
     persistState(latestStateRef.current, true, true);
-  }, [persistState]);
+    if (cloudUserRef.current && !cloudConflictRef.current) {
+      cloudAutoSyncPausedRef.current = false;
+      void syncStateToCloud(latestStateRef.current, false, true);
+    }
+  }, [persistState, syncStateToCloud]);
 
   useEffect(() => {
     return () => {
@@ -216,6 +401,108 @@ export default function App() {
     };
   }, []);
 
+  // Listen for Firebase Google Sign-In state & resolve cloud vs local saves
+  useEffect(() => {
+    let cancelled = false;
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (cancelled) return;
+      if (!user) {
+        cloudUserRef.current = null;
+        cloudDocExistsRef.current = false;
+        cloudConflictRef.current = null;
+        cloudAutoSyncPausedRef.current = false;
+        setCloudUser(null);
+        setCloudConflict(null);
+        setCloudSyncStatus('idle');
+        setCloudSyncError(null);
+        setLastCloudSyncAt(null);
+        return;
+      }
+
+      const nextUser: CloudUserAccount = {
+        uid: user.uid,
+        email: user.email,
+        displayName: user.displayName,
+        emailVerified: user.emailVerified,
+      };
+      cloudUserRef.current = nextUser;
+      setCloudUser(nextUser);
+      cloudAutoSyncPausedRef.current = false;
+
+      if (!user.emailVerified) {
+        setCloudSyncStatus('error');
+        setCloudSyncError('Verified email is required for Cloud Saves.');
+        return;
+      }
+
+      setCloudSyncStatus('syncing');
+      setCloudSyncError(null);
+
+      void (async () => {
+        try {
+          const fetched = await fetchCloudEmpire(user.uid);
+          if (cancelled) return;
+          cloudDocExistsRef.current = fetched.exists;
+          const decision = decideCloudSignInAction(
+            latestStateRef.current,
+            fetched.gameState,
+            fetched.updatedAtMs,
+            Date.now()
+          );
+
+          if (decision.action === 'ready_empty') {
+            setCloudSyncStatus('synced');
+            showToast('Cloud Saves ready — your progress will sync automatically');
+            return;
+          }
+
+          if (decision.action === 'upload_local') {
+            const ok = await syncStateToCloud(latestStateRef.current, false, true);
+            if (!cancelled && ok) {
+              showToast('Local empire synced to Cloud Saves');
+            }
+            return;
+          }
+
+          if (decision.action === 'load_cloud') {
+            applyCloudEmpireState(
+              decision.hydratedState,
+              decision.offlineEarned,
+              decision.offlineSeconds,
+              'Cloud empire loaded'
+            );
+            setCloudSyncStatus('synced');
+            setLastCloudSyncAt(fetched.updatedAtMs ?? Date.now());
+            return;
+          }
+
+          setCloudConflict({
+            localSummary: decision.localSummary,
+            cloudSummary: decision.cloudSummary,
+            hydratedCloudState: decision.hydratedCloudState,
+            offlineEarned: decision.offlineEarned,
+            offlineSeconds: decision.offlineSeconds,
+          });
+          setCloudSyncStatus('idle');
+        } catch (err) {
+          if (cancelled) return;
+          const classified = extractCloudErrorMessage(err);
+          if (classified.isPermission) {
+            setCloudFatalError(err instanceof Error ? err : new Error(String(err)));
+            return;
+          }
+          setCloudSyncStatus('error');
+          setCloudSyncError(classified.message);
+        }
+      })();
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [applyCloudEmpireState, syncStateToCloud, showToast]);
+
   // Sync audio mute engine with persisted settings
   useEffect(() => {
     soundEngine.setMuted(gameState.settings.soundMuted);
@@ -223,9 +510,14 @@ export default function App() {
 
   // Set game state attribute for accessibility/testability
   useEffect(() => {
-    const anyModal = prestigeOpen || resetOpen || settingsOpen || inspectedBusinessId !== null;
+    const anyModal =
+      prestigeOpen ||
+      resetOpen ||
+      settingsOpen ||
+      inspectedBusinessId !== null ||
+      cloudConflict !== null;
     document.body.dataset.state = anyModal ? 'paused' : 'playing';
-  }, [prestigeOpen, resetOpen, settingsOpen, inspectedBusinessId]);
+  }, [prestigeOpen, resetOpen, settingsOpen, inspectedBusinessId, cloudConflict]);
 
   // Simulation tick loop (10Hz state updates using exact elapsed time)
   useEffect(() => {
@@ -254,6 +546,17 @@ export default function App() {
       persistState(latestStateRef.current, false);
     }, 15000);
 
+    const cloudAutoSave = window.setInterval(() => {
+      if (
+        cloudUserRef.current &&
+        !cloudAutoSyncPausedRef.current &&
+        !cloudConflictRef.current &&
+        !isFreshLocalEmpire(latestStateRef.current)
+      ) {
+        void syncStateToCloud(latestStateRef.current, false, false);
+      }
+    }, 20000);
+
     const onBeforeUnload = () => {
       persistState(latestStateRef.current, false);
     };
@@ -263,9 +566,10 @@ export default function App() {
       window.clearInterval(interval);
       window.clearInterval(historySample);
       window.clearInterval(autoSave);
+      window.clearInterval(cloudAutoSave);
       window.removeEventListener('beforeunload', onBeforeUnload);
     };
-  }, [persistState]);
+  }, [persistState, syncStateToCloud]);
 
   const spawnBurst = useCallback((x: number | undefined, y: number | undefined, count: number, color: string) => {
     if (latestStateRef.current.settings.showParticles) {
@@ -285,7 +589,15 @@ export default function App() {
   // Keyboard shortcut 'E' to earn when no modal is open
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (prestigeOpen || resetOpen || settingsOpen || inspectedBusinessId !== null) return;
+      if (
+        prestigeOpen ||
+        resetOpen ||
+        settingsOpen ||
+        inspectedBusinessId !== null ||
+        cloudConflict !== null
+      ) {
+        return;
+      }
       if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
@@ -295,7 +607,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [prestigeOpen, resetOpen, settingsOpen, inspectedBusinessId, handleClickEmpire]);
+  }, [prestigeOpen, resetOpen, settingsOpen, inspectedBusinessId, cloudConflict, handleClickEmpire]);
 
   const handleBuyBusiness = useCallback(
     (id: BusinessId, quantity: number) => {
@@ -394,6 +706,175 @@ export default function App() {
       showToast(`${cfg.name} presence expanded to ${next.regions[id]}%`);
     },
     [showToast]
+  );
+
+  const handleEnterCountry = useCallback(
+    (countryId: CountryId, preferredBusinessId?: BusinessId | null) => {
+      const cfg = COUNTRY_MARKET_MAP[countryId];
+      const next = enterCountry(latestStateRef.current, countryId, preferredBusinessId);
+      if (!next) return;
+      setGameState(next);
+      soundEngine.playPrestige();
+      spawnBurst(undefined, undefined, 20, '#10B981');
+      showToast(`Expanded operations into ${cfg.name}!`);
+    },
+    [showToast, spawnBurst]
+  );
+
+  const handleOpenInternationalBranch = useCallback(
+    (countryId: CountryId, businessId: BusinessId) => {
+      const cfg = COUNTRY_MARKET_MAP[countryId];
+      const bizCfg = BUSINESS_MAP[businessId];
+      const next = openInternationalBranch(latestStateRef.current, countryId, businessId);
+      if (!next) return;
+      setGameState(next);
+      soundEngine.playUpgrade();
+      spawnBurst(undefined, undefined, 14, '#38BDF8');
+      showToast(`Opened ${bizCfg.name} branch in ${cfg.name}`);
+    },
+    [showToast, spawnBurst]
+  );
+
+  const handleUpgradeInternationalBranch = useCallback(
+    (branchId: string) => {
+      const next = upgradeInternationalBranch(latestStateRef.current, branchId);
+      if (!next) return;
+      setGameState(next);
+      soundEngine.playUpgrade();
+      spawnBurst(undefined, undefined, 14, '#22C55E');
+      const upgraded = next.globalExpansion.branches.find((b) => b.id === branchId);
+      if (upgraded) {
+        showToast(`${upgraded.name} upgraded to Tier ${upgraded.upgradeLevel}`);
+      }
+    },
+    [showToast, spawnBurst]
+  );
+
+  const handleUpgradeBranchOperatingLevel = useCallback(
+    (branchId: string) => {
+      const next = upgradeBranchOperatingLevel(latestStateRef.current, branchId);
+      if (!next) return;
+      setGameState(next);
+      soundEngine.playUpgrade();
+      spawnBurst(undefined, undefined, 12, '#38BDF8');
+      const upgraded = next.globalExpansion.branches.find((b) => b.id === branchId);
+      if (upgraded) {
+        showToast(`${upgraded.name} scaled to Operating Lv ${upgraded.operatingLevel}`);
+      }
+    },
+    [showToast, spawnBurst]
+  );
+
+  const handleToggleBranchStatus = useCallback(
+    (branchId: string) => {
+      const next = toggleInternationalBranchStatus(latestStateRef.current, branchId);
+      if (!next) return;
+      setGameState(next);
+      soundEngine.playClick();
+      const updated = next.globalExpansion.branches.find((b) => b.id === branchId);
+      if (updated) {
+        showToast(
+          updated.status === 'active'
+            ? `${updated.name} resumed operations`
+            : `${updated.name} paused`
+        );
+      }
+    },
+    [showToast]
+  );
+
+  const handleAdjustBranchPrice = useCallback(
+    (branchId: string, targetMultiplier: number) => {
+      const next = adjustBranchPrice(latestStateRef.current, branchId, targetMultiplier);
+      if (!next) return;
+      setGameState(next);
+      soundEngine.playClick();
+      const updated = next.globalExpansion.branches.find((b) => b.id === branchId);
+      if (updated) {
+        showToast(`${updated.name} pricing set to ${updated.priceMultiplier.toFixed(2)}x`);
+      }
+    },
+    [showToast]
+  );
+
+  const handleAssignBranchWorkers = useCallback(
+    (branchId: string, workerCount: number) => {
+      const next = assignWorkersToBranch(latestStateRef.current, branchId, workerCount);
+      if (!next) return;
+      setGameState(next);
+      soundEngine.playClick();
+      const updated = next.globalExpansion.branches.find((b) => b.id === branchId);
+      if (updated) {
+        showToast(`${updated.name}: ${updated.assignedWorkers} local workers assigned`);
+      }
+    },
+    [showToast]
+  );
+
+  const handleRecruitLocalEmployee = useCallback(
+    (countryId: CountryId, role: LocalStaffRole) => {
+      const cfg = COUNTRY_MARKET_MAP[countryId];
+      const next = recruitLocalEmployee(latestStateRef.current, countryId, role);
+      if (!next) return;
+      setGameState(next);
+      soundEngine.playBuy();
+      const label = role === 'workers' ? 'Worker' : role === 'specialists' ? 'Specialist' : 'Manager';
+      showToast(`Recruited local ${label} in ${cfg.name}`);
+    },
+    [showToast]
+  );
+
+  const handleHireWorkerForBranch = useCallback(
+    (branchId: string) => {
+      const next = recruitAndAssignBranchWorker(latestStateRef.current, branchId);
+      if (!next) return;
+      setGameState(next);
+      soundEngine.playBuy();
+      const updated = next.globalExpansion.branches.find((b) => b.id === branchId);
+      if (updated) {
+        showToast(`Hired & assigned worker to ${updated.name} (${updated.assignedWorkers})`);
+      }
+    },
+    [showToast]
+  );
+
+  const handleAdjustCountrySalary = useCallback(
+    (countryId: CountryId, salaryMultiplier: number) => {
+      const cfg = COUNTRY_MARKET_MAP[countryId];
+      const next = adjustCountrySalary(latestStateRef.current, countryId, salaryMultiplier);
+      if (!next) return;
+      setGameState(next);
+      soundEngine.playClick();
+      const mult = next.globalExpansion.countries[countryId].localStaff.salaryMultiplier;
+      showToast(`${cfg.name} local wages set to ${Math.round(mult * 100)}%`);
+    },
+    [showToast]
+  );
+
+  const handleUpgradeLocalTraining = useCallback(
+    (countryId: CountryId) => {
+      const cfg = COUNTRY_MARKET_MAP[countryId];
+      const next = upgradeLocalStaffTraining(latestStateRef.current, countryId);
+      if (!next) return;
+      setGameState(next);
+      soundEngine.playUpgrade();
+      const tier = next.globalExpansion.countries[countryId].localStaff.trainingLevel;
+      showToast(`${cfg.name} local staff training upgraded to Tier ${tier}`);
+    },
+    [showToast]
+  );
+
+  const handleBuyIntlResearch = useCallback(
+    (id: IntlResearchId) => {
+      const cfg = INTL_RESEARCH_MAP[id];
+      const next = buyIntlResearch(latestStateRef.current, id);
+      if (!next) return;
+      setGameState(next);
+      soundEngine.playUpgrade();
+      spawnBurst(undefined, undefined, 16, '#38BDF8');
+      showToast(`Global Research unlocked: ${cfg.name}`);
+    },
+    [showToast, spawnBurst]
   );
 
   const handleInvestTreasury = useCallback(
@@ -585,6 +1066,12 @@ export default function App() {
           perSecond: calcTotalPerSecond(res.state),
         },
       ]);
+      if (cloudUserRef.current) {
+        cloudAutoSyncPausedRef.current = false;
+        cloudConflictRef.current = null;
+        setCloudConflict(null);
+        void syncStateToCloud(res.state, false, true);
+      }
       soundEngine.playUpgrade();
       showToast(`Imported save (from v${res.sourceVersion}) successfully!`);
       return {
@@ -592,7 +1079,7 @@ export default function App() {
         message: `Save imported cleanly (migrated from v${res.sourceVersion}).`,
       };
     },
-    [showToast]
+    [showToast, syncStateToCloud]
   );
 
   const handleConfirmPrestige = useCallback(() => {
@@ -602,10 +1089,14 @@ export default function App() {
     setPrestigeOpen(false);
     setOfflineBanner(null);
     persistState(res.state, false, true);
+    if (cloudUserRef.current && !cloudConflictRef.current) {
+      cloudAutoSyncPausedRef.current = false;
+      void syncStateToCloud(res.state, false, true);
+    }
     soundEngine.playPrestige();
     spawnBurst(undefined, undefined, 26, '#FBBF24');
     showToast(`Prestiged! Gained +${res.gained} Prestige Points`);
-  }, [persistState, showToast, spawnBurst]);
+  }, [persistState, showToast, spawnBurst, syncStateToCloud]);
 
   const handleOpenPrestigeOrExecute = useCallback(() => {
     const cur = latestStateRef.current;
@@ -628,12 +1119,127 @@ export default function App() {
     setOfflineBanner(null);
     setResetOpen(false);
     setActiveTab('dashboard');
+    if (cloudUserRef.current && !cloudConflictRef.current) {
+      cloudAutoSyncPausedRef.current = false;
+      void syncStateToCloud(fresh, false, true);
+    }
     showToast('Empire reset to fresh start');
-  }, [showToast]);
+  }, [showToast, syncStateToCloud]);
 
   const handleToggleMute = useCallback(() => {
     handleUpdateSettings({ soundMuted: !latestStateRef.current.settings.soundMuted });
   }, [handleUpdateSettings]);
+
+  const handleCloudSignIn = useCallback(async () => {
+    setCloudSyncError(null);
+    try {
+      await signInWithGoogleCloud();
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code;
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return;
+      }
+      if (code === 'auth/popup-blocked') {
+        const msg = 'Sign-in popup was blocked by your browser. Allow popups and try again.';
+        setCloudSyncError(msg);
+        showToast(msg);
+        return;
+      }
+      const classified = extractCloudErrorMessage(err);
+      setCloudSyncError(classified.message);
+      showToast('Google Sign-In did not complete');
+    }
+  }, [showToast]);
+
+  const handleCloudSignOut = useCallback(async () => {
+    try {
+      await signOutFromCloud();
+      showToast('Signed out of Cloud Saves');
+    } catch (err) {
+      const classified = extractCloudErrorMessage(err);
+      setCloudSyncError(classified.message);
+    }
+  }, [showToast]);
+
+  const handleCloudSyncNow = useCallback(async () => {
+    cloudAutoSyncPausedRef.current = false;
+    cloudConflictRef.current = null;
+    setCloudConflict(null);
+    await syncStateToCloud(latestStateRef.current, true, true);
+  }, [syncStateToCloud]);
+
+  const handleCloudPullNow = useCallback(async () => {
+    const user = cloudUserRef.current;
+    if (!user || !user.emailVerified) return;
+    setCloudSyncStatus('syncing');
+    setCloudSyncError(null);
+    try {
+      const fetched = await fetchCloudEmpire(user.uid);
+      cloudDocExistsRef.current = fetched.exists;
+      if (!fetched.exists || !fetched.gameState || typeof fetched.gameState !== 'object') {
+        setCloudSyncStatus('synced');
+        showToast('No cloud save found yet — click Sync Now to upload');
+        return;
+      }
+      const hydrated = sanitizeLoadedState(fetched.gameState, Date.now());
+      cloudAutoSyncPausedRef.current = false;
+      cloudConflictRef.current = null;
+      setCloudConflict(null);
+      applyCloudEmpireState(
+        hydrated.state,
+        hydrated.offlineEarned,
+        hydrated.offlineSeconds,
+        'Loaded empire from Cloud Saves'
+      );
+      setCloudSyncStatus('synced');
+      setLastCloudSyncAt(fetched.updatedAtMs ?? Date.now());
+    } catch (err) {
+      const classified = extractCloudErrorMessage(err);
+      if (classified.isPermission) {
+        setCloudFatalError(err instanceof Error ? err : new Error(String(err)));
+        return;
+      }
+      setCloudSyncStatus('error');
+      setCloudSyncError(classified.message);
+    }
+  }, [applyCloudEmpireState, showToast]);
+
+  const handleChooseCloudSave = useCallback(() => {
+    const conflict = cloudConflictRef.current;
+    if (!conflict) return;
+    cloudAutoSyncPausedRef.current = false;
+    cloudConflictRef.current = null;
+    setCloudConflict(null);
+    applyCloudEmpireState(
+      conflict.hydratedCloudState,
+      conflict.offlineEarned,
+      conflict.offlineSeconds,
+      'Loaded Cloud Save'
+    );
+    setCloudSyncStatus('synced');
+    setLastCloudSyncAt(Date.now());
+  }, [applyCloudEmpireState]);
+
+  const handleChooseLocalSave = useCallback(async () => {
+    setCloudModalBusy(true);
+    cloudAutoSyncPausedRef.current = false;
+    cloudConflictRef.current = null;
+    setCloudConflict(null);
+    try {
+      await syncStateToCloud(latestStateRef.current, true, true);
+    } finally {
+      setCloudModalBusy(false);
+    }
+  }, [syncStateToCloud]);
+
+  const handleCancelCloudChoice = useCallback(() => {
+    cloudAutoSyncPausedRef.current = true;
+    cloudConflictRef.current = null;
+    setCloudConflict(null);
+    setCloudSyncStatus('idle');
+    setCloudSyncError('Auto-sync paused until you pick Sync Now or Load From Cloud in Settings.');
+    showToast('Cloud sync paused — local progress kept');
+  }, [showToast]);
 
   const perSecond = useMemo(() => calcTotalPerSecond(gameState), [gameState]);
   const clickValue = useMemo(() => calcClickValue(gameState), [gameState]);
@@ -664,6 +1270,11 @@ export default function App() {
   const unlockedRegionsCount = useMemo(
     () => REGIONS.filter((r) => (gameState.regions[r.id] ?? 0) > 0).length,
     [gameState.regions]
+  );
+  const enteredCountriesCount = useMemo(
+    () =>
+      COUNTRY_MARKETS.filter((m) => gameState.globalExpansion?.countries?.[m.id]?.entered).length,
+    [gameState.globalExpansion?.countries]
   );
   const achievementsClaimedCount = useMemo(
     () => ACHIEVEMENTS.filter((a) => gameState.achievements[a.id]).length,
@@ -697,9 +1308,12 @@ export default function App() {
         canPrestige={prestigePreview.canPrestige}
         muted={gameState.settings.soundMuted}
         savedNotice={savedNotice}
+        cloudUserEmail={cloudUser?.email ?? null}
+        cloudSyncStatus={cloudSyncStatus}
         onToggleMute={handleToggleMute}
         onOpenPrestige={handleOpenPrestigeOrExecute}
         onSave={handleManualSave}
+        onCloudAction={() => (cloudUser ? setSettingsOpen(true) : void handleCloudSignIn())}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenReset={() => setResetOpen(true)}
       />
@@ -715,6 +1329,7 @@ export default function App() {
           researchPoints={gameState.researchPoints}
           staffCount={totalStaffCount}
           unlockedRegionsCount={unlockedRegionsCount}
+          enteredCountriesCount={enteredCountriesCount}
           readyAchievementsCount={readyAchievementsCount}
           achievementsClaimedCount={achievementsClaimedCount}
           totalAchievementsCount={ACHIEVEMENTS.length}
@@ -809,13 +1424,29 @@ export default function App() {
           )}
 
           {activeTab === 'research' && (
-            <ResearchPanel state={gameState} onBuyResearch={handleBuyResearch} />
+            <ResearchPanel
+              state={gameState}
+              onBuyResearch={handleBuyResearch}
+              onBuyIntlResearch={handleBuyIntlResearch}
+            />
           )}
 
           {activeTab === 'global' && (
             <GlobalPanel
               state={gameState}
               onExpandRegion={handleExpandRegion}
+              onEnterCountry={handleEnterCountry}
+              onOpenInternationalBranch={handleOpenInternationalBranch}
+              onUpgradeInternationalBranch={handleUpgradeInternationalBranch}
+              onUpgradeBranchOperatingLevel={handleUpgradeBranchOperatingLevel}
+              onToggleBranchStatus={handleToggleBranchStatus}
+              onAdjustBranchPrice={handleAdjustBranchPrice}
+              onAssignBranchWorkers={handleAssignBranchWorkers}
+              onHireWorkerForBranch={handleHireWorkerForBranch}
+              onRecruitLocalEmployee={handleRecruitLocalEmployee}
+              onAdjustCountrySalary={handleAdjustCountrySalary}
+              onUpgradeLocalTraining={handleUpgradeLocalTraining}
+              onBuyIntlResearch={handleBuyIntlResearch}
               onClaimRival={handleClaimRival}
               onAcquireRival={handleAcquireRival}
               onOpenCompetition={() => setActiveTab('competition')}
@@ -875,9 +1506,28 @@ export default function App() {
         open={settingsOpen}
         state={gameState}
         exportJson={settingsOpen ? serializeSave(gameState, Date.now()) : ''}
+        cloudUser={cloudUser}
+        cloudSyncStatus={cloudSyncStatus}
+        cloudSyncError={cloudSyncError}
+        lastCloudSyncAt={lastCloudSyncAt}
+        onCloudSignIn={() => void handleCloudSignIn()}
+        onCloudSignOut={() => void handleCloudSignOut()}
+        onCloudSyncNow={() => void handleCloudSyncNow()}
+        onCloudPullNow={() => void handleCloudPullNow()}
         onClose={() => setSettingsOpen(false)}
         onUpdateSettings={handleUpdateSettings}
         onImportSave={handleImportSave}
+      />
+
+      <CloudSyncModal
+        open={cloudConflict !== null}
+        userEmail={cloudUser?.email ?? null}
+        localSummary={cloudConflict?.localSummary ?? null}
+        cloudSummary={cloudConflict?.cloudSummary ?? null}
+        busy={cloudModalBusy}
+        onChooseCloud={handleChooseCloudSave}
+        onChooseLocal={() => void handleChooseLocalSave()}
+        onCancel={handleCancelCloudChoice}
       />
 
       <ToastBanner message={toastMsg} />

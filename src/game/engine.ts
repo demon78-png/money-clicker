@@ -2,6 +2,9 @@ import {
   ACHIEVEMENTS,
   ACHIEVEMENT_BONUS_PER_UNLOCK,
   ACHIEVEMENT_MAP,
+  ASSET_CLASSES,
+  ASSET_CLASS_MAP,
+  ASSET_LIQUIDATION_RATE,
   BUSINESSES,
   BUSINESS_MAP,
   COST_GROWTH_RATE,
@@ -12,6 +15,7 @@ import {
   MARKET_EVENTS,
   MARKET_EVENT_COOLDOWN_SECONDS,
   MARKET_EVENT_MAP,
+  MAX_BUSINESS_MODERNIZATION_TIER,
   MAX_STAFF_TRAINING_LEVEL,
   OFFLINE_CAP_SECONDS,
   OFFLINE_QUANT_RATE_FACTOR,
@@ -34,30 +38,98 @@ import {
 import {
   MAX_SAFE_FINITE_MONEY,
   calcBusinessCostShared,
+  calcBusinessModernizationCostShared,
+  calcModernizationMultiplierShared,
+  calcPortfolioValuationShared,
   calcRegionMultiplierShared,
   calcResearchMultiplierShared,
   calcResearchPerSecondShared,
   calcStaffHireCostShared,
   calcStaffProductionMultiplierShared,
+  calcTotalPortfolioPerSecondShared,
   getActiveEventBusinessMultiplierShared,
   getRegionNextCostShared,
 } from './economyMath';
+import {
+  calcCompetitionPressureModifier,
+  createInitialAICompetitionState,
+  sanitizeAICompetitionState,
+  syncFullCompetitorAcquisition,
+  tickAICompetition,
+} from './competitionEngine';
+import {
+  adjustBranchPrice as adjustBranchPriceCore,
+  adjustCountrySalary as adjustCountrySalaryCore,
+  assignBranchBusiness as assignBranchBusinessCore,
+  assignWorkersToBranch as assignWorkersToBranchCore,
+  buyIntlResearch as buyIntlResearchCore,
+  calcCountryBranchBreakdown as calcCountryBranchBreakdownCore,
+  calcCountryMarketShares as calcCountryMarketSharesCore,
+  calcCountryRankings as calcCountryRankingsCore,
+  calcGlobalBranchesSummary as calcGlobalBranchesSummaryCore,
+  calcInternationalBranchBreakdown as calcInternationalBranchBreakdownCore,
+  calcRegionalPerformance as calcRegionalPerformanceCore,
+  calcTotalGlobalBranchesExpensesPerSecond as calcTotalGlobalBranchesExpensesPerSecondCore,
+  calcTotalGlobalBranchesGrossPerSecond as calcTotalGlobalBranchesGrossPerSecondCore,
+  calcTotalGlobalBranchesPerSecond as calcTotalGlobalBranchesPerSecondCore,
+  calcWorkforceComparison as calcWorkforceComparisonCore,
+  createInitialGlobalExpansionState,
+  enterCountry as enterCountryCore,
+  getBranchOpenCost,
+  getBranchOperatingLevelCost,
+  getBranchUpgradeCost,
+  getCountryBranchOpenCost,
+  getCountryBranchUpgradeCost,
+  getCountryEntryCost,
+  getCountryExpansionPreview as getCountryExpansionPreviewCore,
+  getCountryUnassignedWorkers,
+  getLocalStaffHireCost,
+  getLocalTrainingCost,
+  isCountryMarketEligible,
+  isIntlResearchUnlocked,
+  openCountryBranch as openCountryBranchCore,
+  openInternationalBranch,
+  recruitAndAssignBranchWorker,
+  recruitLocalEmployee,
+  sanitizeGlobalExpansionState,
+  tickGlobalExpansion,
+  toggleInternationalBranchStatus,
+  triggerCountryEvent,
+  upgradeBranchOperatingLevel,
+  upgradeCountryBranch as upgradeCountryBranchCore,
+  upgradeInternationalBranch,
+  upgradeLocalStaffTraining,
+} from './globalEngine';
 import type {
   AchievementId,
+  ActiveCountryEvent,
   ActiveMarketEvent,
+  AssetClassId,
   BusinessId,
   BusinessState,
+  CountryBranchBreakdown,
+  CountryEventId,
+  CountryExpansionPreview,
+  CountryId,
+  CountryRankingRow,
   EmpireLevelInfo,
+  GameSettings,
   GameState,
+  GlobalRankingMetric,
+  InternationalBranchBreakdown,
+  IntlResearchId,
+  LocalStaffRole,
   MarketEventId,
   MultiplierBreakdown,
   PrestigePreview,
   RegionId,
+  RegionalPerformanceSummary,
   ResearchId,
   RivalId,
   StaffRole,
   StaffState,
   UpgradeId,
+  WorkforceComparisonRow,
 } from './types';
 
 export function createEmptyBusinesses(): Record<BusinessId, BusinessState> {
@@ -125,6 +197,30 @@ export function createEmptyAchievements(): Record<AchievementId, boolean> {
   return map;
 }
 
+export function createEmptyModernization(): Record<BusinessId, number> {
+  const map = {} as Record<BusinessId, number>;
+  for (const b of BUSINESSES) {
+    map[b.id] = 0;
+  }
+  return map;
+}
+
+export function createEmptyAssetPortfolio(): Record<AssetClassId, number> {
+  const map = {} as Record<AssetClassId, number>;
+  for (const asset of ASSET_CLASSES) {
+    map[asset.id] = 0;
+  }
+  return map;
+}
+
+export function createDefaultSettings(): GameSettings {
+  return {
+    soundMuted: false,
+    showParticles: true,
+    confirmPrestige: true,
+  };
+}
+
 export function createInitialGameState(now = Date.now()): GameState {
   return {
     saveVersion: CURRENT_SAVE_VERSION,
@@ -152,6 +248,11 @@ export function createInitialGameState(now = Date.now()): GameState {
     rivalsAcquired: createEmptyRivals(),
     activeEvent: null,
     eventCooldownSeconds: MARKET_EVENT_COOLDOWN_SECONDS,
+    businessModernization: createEmptyModernization(),
+    assetPortfolio: createEmptyAssetPortfolio(),
+    settings: createDefaultSettings(),
+    aiCompetition: createInitialAICompetitionState('normal'),
+    globalExpansion: createInitialGlobalExpansionState(),
   };
 }
 
@@ -317,6 +418,47 @@ export function sanitizeLoadedState(
       ? record.lastSave
       : now;
 
+  const businessModernization = createEmptyModernization();
+  const rawMod = (record.businessModernization && typeof record.businessModernization === 'object'
+    ? record.businessModernization
+    : {}) as Record<string, unknown>;
+  for (const b of BUSINESSES) {
+    if (businesses[b.id].owned > 0) {
+      businessModernization[b.id] = Math.min(
+        MAX_BUSINESS_MODERNIZATION_TIER,
+        Math.floor(safeNonNegNumber(rawMod[b.id], 0))
+      );
+    }
+  }
+
+  const assetPortfolio = createEmptyAssetPortfolio();
+  const rawPortfolio = (record.assetPortfolio && typeof record.assetPortfolio === 'object'
+    ? record.assetPortfolio
+    : {}) as Record<string, unknown>;
+  for (const asset of ASSET_CLASSES) {
+    assetPortfolio[asset.id] = Math.floor(safeNonNegNumber(rawPortfolio[asset.id], 0));
+  }
+
+  const rawSettings = (record.settings && typeof record.settings === 'object'
+    ? record.settings
+    : {}) as Record<string, unknown>;
+  const settings: GameSettings = {
+    soundMuted: rawSettings.soundMuted === true,
+    showParticles: rawSettings.showParticles !== false,
+    confirmPrestige: rawSettings.confirmPrestige !== false,
+  };
+
+  const sourceVersion =
+    typeof record.saveVersion === 'number' && Number.isInteger(record.saveVersion)
+      ? record.saveVersion
+      : 1;
+  const aiCompetition = sanitizeAICompetitionState(record.aiCompetition, rivalsAcquired);
+  const globalExpansion = sanitizeGlobalExpansionState(
+    record.globalExpansion,
+    businesses,
+    sourceVersion
+  );
+
   const hydrated: GameState = {
     saveVersion: CURRENT_SAVE_VERSION,
     money,
@@ -343,17 +485,24 @@ export function sanitizeLoadedState(
     rivalsAcquired,
     activeEvent,
     eventCooldownSeconds,
+    businessModernization,
+    assetPortfolio,
+    settings,
+    aiCompetition,
+    globalExpansion,
   };
 
   const diffSeconds = Math.max(0, (now - rawLastSave) / 1000);
   const cappedSeconds = Math.min(diffSeconds, OFFLINE_CAP_SECONDS);
   const offlineRate = getOfflineRateFactor(hydrated);
-  const perSecond = calcTotalPerSecond(hydrated);
-  const grossOfflineEarned = cappedSeconds * perSecond * offlineRate;
-  const offlineInterest = hydrated.loanPrincipal * LOAN_INTEREST_RATE * cappedSeconds;
-  const netDelta = grossOfflineEarned - offlineInterest;
-  const offlineEarned = netDelta > 0 ? netDelta : 0;
-  const offlineRP = cappedSeconds * calcResearchPerSecond(hydrated) * offlineRate;
+  const offlineTotals = calcOfflineProgressTotals(hydrated, cappedSeconds, offlineRate);
+  const { netDelta, offlineEarned, offlineRP, decayedCountryEvents } = offlineTotals;
+  if (cappedSeconds > 0 && hydrated.globalExpansion.activeCountryEvents.length > 0) {
+    hydrated.globalExpansion = {
+      ...hydrated.globalExpansion,
+      activeCountryEvents: decayedCountryEvents,
+    };
+  }
 
   if (netDelta >= 0 && netDelta > 0) {
     hydrated.money += netDelta;
@@ -494,6 +643,20 @@ export function getBusinessManagerMultiplier(
   return state.managers[businessId] ? getEffectiveManagerMultiplier(state) : 1;
 }
 
+export function calcBusinessModernizationCost(
+  businessId: BusinessId,
+  currentTier: number
+): number {
+  return calcBusinessModernizationCostShared(businessId, currentTier);
+}
+
+export function calcBusinessModernizationMultiplier(
+  state: GameState,
+  businessId: BusinessId
+): number {
+  return calcModernizationMultiplierShared(state.businessModernization?.[businessId] ?? 0);
+}
+
 export function calcBusinessBasePerSecond(state: GameState, businessId: BusinessId): number {
   const cfg = BUSINESS_MAP[businessId];
   const st = state.businesses[businessId];
@@ -502,8 +665,10 @@ export function calcBusinessBasePerSecond(state: GameState, businessId: Business
     st.owned *
     cfg.basePS *
     st.level *
+    calcBusinessModernizationMultiplier(state, businessId) *
     getBusinessManagerMultiplier(state, businessId) *
-    getActiveEventBusinessMultiplier(state, businessId)
+    getActiveEventBusinessMultiplier(state, businessId) *
+    calcCompetitionPressureModifier(state.aiCompetition, businessId, st.owned)
   );
 }
 
@@ -520,12 +685,159 @@ export function calcTreasuryPerSecond(state: GameState): number {
   return Number.isFinite(rate) ? rate : MAX_SAFE_FINITE_MONEY;
 }
 
+export function calcPortfolioAssetValue(state: GameState, assetId: AssetClassId): number {
+  const cfg = ASSET_CLASS_MAP[assetId];
+  if (!cfg) return 0;
+  const qty = Math.max(0, Math.floor(state.assetPortfolio?.[assetId] ?? 0));
+  return qty * cfg.unitPrice;
+}
+
+export function calcPortfolioValuation(state: GameState): number {
+  return calcPortfolioValuationShared(state.assetPortfolio);
+}
+
+export function calcPortfolioAssetPerSecond(state: GameState, assetId: AssetClassId): number {
+  const cfg = ASSET_CLASS_MAP[assetId];
+  if (!cfg) return 0;
+  const val = calcPortfolioAssetValue(state, assetId);
+  return val * cfg.yieldRatePerSec;
+}
+
+export function calcTotalPortfolioPerSecond(state: GameState): number {
+  return calcTotalPortfolioPerSecondShared(state.assetPortfolio);
+}
+
+export function calcTotalGlobalBranchesGrossPerSecond(
+  state: GameState,
+  activeCountryEventsOverride?: ActiveCountryEvent[]
+): number {
+  return calcTotalGlobalBranchesGrossPerSecondCore(
+    state,
+    calcBusinessPerSecond,
+    activeCountryEventsOverride
+  );
+}
+
+export function calcTotalGlobalBranchesExpensesPerSecond(
+  state: GameState,
+  activeCountryEventsOverride?: ActiveCountryEvent[]
+): number {
+  return calcTotalGlobalBranchesExpensesPerSecondCore(
+    state,
+    calcBusinessPerSecond,
+    activeCountryEventsOverride
+  );
+}
+
+export function calcTotalGlobalBranchesPerSecond(state: GameState): number {
+  return calcTotalGlobalBranchesPerSecondCore(state, calcBusinessPerSecond);
+}
+
+export function calcCountryBranchBreakdown(
+  state: GameState,
+  countryId: CountryId
+): CountryBranchBreakdown {
+  return calcCountryBranchBreakdownCore(state, countryId, calcBusinessPerSecond);
+}
+
+export function calcGlobalBranchesSummary(state: GameState) {
+  return calcGlobalBranchesSummaryCore(state, calcBusinessPerSecond);
+}
+
+export function calcRegionalPerformance(state: GameState): RegionalPerformanceSummary[] {
+  return calcRegionalPerformanceCore(state, calcBusinessPerSecond);
+}
+
 export function calcTotalPerSecond(state: GameState): number {
   let baseTotal = 0;
   for (const b of BUSINESSES) {
     baseTotal += calcBusinessBasePerSecond(state, b.id);
   }
-  return baseTotal * getGlobalMultiplier(state) + calcTreasuryPerSecond(state);
+  return (
+    baseTotal * getGlobalMultiplier(state) +
+    calcTreasuryPerSecond(state) +
+    calcTotalPortfolioPerSecond(state) +
+    calcTotalGlobalBranchesGrossPerSecond(state)
+  );
+}
+
+export function calcTotalExpensesPerSecond(state: GameState): number {
+  return (
+    calcLoanInterestPerSecond(state) + calcTotalGlobalBranchesExpensesPerSecond(state)
+  );
+}
+
+export function calcOfflineProgressTotals(
+  state: GameState,
+  cappedSeconds: number,
+  offlineRate: number
+): {
+  netDelta: number;
+  offlineEarned: number;
+  offlineRP: number;
+  decayedCountryEvents: ActiveCountryEvent[];
+} {
+  const activeEvents = state.globalExpansion?.activeCountryEvents ?? [];
+  const decayedCountryEvents =
+    cappedSeconds > 0
+      ? activeEvents
+          .map((e) => ({ ...e, remainingSeconds: e.remainingSeconds - cappedSeconds }))
+          .filter((e) => e.remainingSeconds > 0)
+      : activeEvents.map((e) => ({ ...e }));
+
+  const offlineRP = cappedSeconds * calcResearchPerSecond(state) * offlineRate;
+  const offlineInterest = (state.loanPrincipal ?? 0) * LOAN_INTEREST_RATE * cappedSeconds;
+  const nonIntlPerSec =
+    calcTotalPerSecond(state) - calcTotalGlobalBranchesGrossPerSecond(state);
+
+  if (
+    cappedSeconds <= 0 ||
+    activeEvents.length === 0 ||
+    (state.globalExpansion?.branches?.length ?? 0) === 0
+  ) {
+    const gross = cappedSeconds * calcTotalPerSecond(state) * offlineRate;
+    const intlExp = cappedSeconds * calcTotalGlobalBranchesExpensesPerSecond(state) * offlineRate;
+    const netDelta = gross - intlExp - offlineInterest;
+    return {
+      netDelta,
+      offlineEarned: netDelta > 0 ? netDelta : 0,
+      offlineRP,
+      decayedCountryEvents,
+    };
+  }
+
+  // Exact piecewise integration over active country event expiry points
+  const cuts = Array.from(
+    new Set([
+      0,
+      ...activeEvents
+        .map((e) => e.remainingSeconds)
+        .filter((r) => r > 0 && r < cappedSeconds),
+      cappedSeconds,
+    ])
+  ).sort((a, b) => a - b);
+
+  let intlGross = 0;
+  let intlExp = 0;
+  for (let i = 0; i < cuts.length - 1; i++) {
+    const t0 = cuts[i];
+    const dt = cuts[i + 1] - t0;
+    if (dt <= 0) continue;
+    const activeAtSlice = activeEvents.filter((e) => e.remainingSeconds > t0);
+    intlGross +=
+      dt * calcTotalGlobalBranchesGrossPerSecond(state, activeAtSlice) * offlineRate;
+    intlExp +=
+      dt * calcTotalGlobalBranchesExpensesPerSecond(state, activeAtSlice) * offlineRate;
+  }
+
+  const grossOfflineEarned = cappedSeconds * nonIntlPerSec * offlineRate + intlGross;
+  const netDelta = grossOfflineEarned - intlExp - offlineInterest;
+  return {
+    netDelta,
+    offlineEarned: netDelta > 0 ? netDelta : 0,
+    offlineRP,
+    decayedCountryEvents,
+  };
 }
 
 export function calcResearchPerSecond(state: GameState): number {
@@ -673,6 +985,24 @@ export function toggleManager(state: GameState, businessId: BusinessId): GameSta
   };
 }
 
+export function modernizeBusiness(state: GameState, businessId: BusinessId): GameState | null {
+  const st = state.businesses[businessId];
+  if (!st || st.owned <= 0) return null;
+  const currentTier = state.businessModernization?.[businessId] ?? 0;
+  if (currentTier >= MAX_BUSINESS_MODERNIZATION_TIER) return null;
+  const cost = calcBusinessModernizationCost(businessId, currentTier);
+  if (cost <= 0 || state.money < cost) return null;
+
+  return {
+    ...state,
+    money: Math.max(0, state.money - cost),
+    businessModernization: {
+      ...state.businessModernization,
+      [businessId]: currentTier + 1,
+    },
+  };
+}
+
 // Milestone 2: Staff & Training
 export function calcStaffHireCost(role: StaffRole, currentCount: number): number {
   return calcStaffHireCostShared(role, currentCount);
@@ -810,6 +1140,189 @@ export function withdrawTreasury(state: GameState, amount: number): GameState | 
   };
 }
 
+// Milestone 4: Diversified Asset Portfolio & Settings
+export function buyPortfolioAsset(
+  state: GameState,
+  assetId: AssetClassId,
+  quantity: number
+): GameState | null {
+  const cfg = ASSET_CLASS_MAP[assetId];
+  if (!cfg) return null;
+  if (!Number.isInteger(quantity) || quantity <= 0) return null;
+  const cost = cfg.unitPrice * quantity;
+  if (!Number.isFinite(cost) || state.money < cost) return null;
+  const currentQty = Math.max(0, Math.floor(state.assetPortfolio?.[assetId] ?? 0));
+
+  return {
+    ...state,
+    money: Math.max(0, state.money - cost),
+    assetPortfolio: {
+      ...state.assetPortfolio,
+      [assetId]: currentQty + quantity,
+    },
+  };
+}
+
+export function sellPortfolioAsset(
+  state: GameState,
+  assetId: AssetClassId,
+  quantity: number
+): GameState | null {
+  const cfg = ASSET_CLASS_MAP[assetId];
+  if (!cfg) return null;
+  if (!Number.isInteger(quantity) || quantity <= 0) return null;
+  const currentQty = Math.max(0, Math.floor(state.assetPortfolio?.[assetId] ?? 0));
+  if (currentQty < quantity) return null;
+  const proceeds = Math.floor(quantity * cfg.unitPrice * ASSET_LIQUIDATION_RATE);
+  const nextMoney = state.money + proceeds;
+  if (!Number.isFinite(nextMoney)) return null;
+
+  return {
+    ...state,
+    money: nextMoney,
+    assetPortfolio: {
+      ...state.assetPortfolio,
+      [assetId]: currentQty - quantity,
+    },
+  };
+}
+
+export function updateSettings(
+  state: GameState,
+  partial: Partial<GameSettings>
+): GameState {
+  const nextSettings: GameSettings = {
+    soundMuted:
+      typeof partial.soundMuted === 'boolean' ? partial.soundMuted : state.settings.soundMuted,
+    showParticles:
+      typeof partial.showParticles === 'boolean'
+        ? partial.showParticles
+        : state.settings.showParticles,
+    confirmPrestige:
+      typeof partial.confirmPrestige === 'boolean'
+        ? partial.confirmPrestige
+        : state.settings.confirmPrestige,
+  };
+  return {
+    ...state,
+    settings: nextSettings,
+  };
+}
+
+// Milestone 5: International Expansion, Branches, Local Staff & Research
+export {
+  getBranchOpenCost,
+  getBranchOperatingLevelCost,
+  getBranchUpgradeCost,
+  getCountryBranchOpenCost,
+  getCountryBranchUpgradeCost,
+  getCountryEntryCost,
+  getCountryUnassignedWorkers,
+  getLocalStaffHireCost,
+  getLocalTrainingCost,
+  isCountryMarketEligible,
+  isIntlResearchUnlocked,
+  openInternationalBranch,
+  recruitAndAssignBranchWorker,
+  recruitLocalEmployee,
+  toggleInternationalBranchStatus,
+  triggerCountryEvent,
+  upgradeBranchOperatingLevel,
+  upgradeInternationalBranch,
+  upgradeLocalStaffTraining,
+};
+
+export function getCountryExpansionPreview(
+  state: GameState,
+  countryId: CountryId,
+  preferredBusinessId?: BusinessId | null
+): CountryExpansionPreview | null {
+  return getCountryExpansionPreviewCore(
+    state,
+    countryId,
+    calcBusinessPerSecond,
+    preferredBusinessId
+  );
+}
+
+export function enterCountry(
+  state: GameState,
+  countryId: CountryId,
+  preferredBusinessId?: BusinessId | null
+): GameState | null {
+  return enterCountryCore(state, countryId, calcBusinessPerSecond, preferredBusinessId);
+}
+
+export function adjustBranchPrice(
+  state: GameState,
+  branchId: string,
+  targetMultiplier: number
+): GameState | null {
+  return adjustBranchPriceCore(state, branchId, targetMultiplier);
+}
+
+export function assignWorkersToBranch(
+  state: GameState,
+  branchId: string,
+  workerCount: number
+): GameState | null {
+  return assignWorkersToBranchCore(state, branchId, workerCount);
+}
+
+export function adjustCountrySalary(
+  state: GameState,
+  countryId: CountryId,
+  salaryMultiplier: number
+): GameState | null {
+  return adjustCountrySalaryCore(state, countryId, salaryMultiplier);
+}
+
+export function buyIntlResearch(state: GameState, id: IntlResearchId): GameState | null {
+  return buyIntlResearchCore(state, id);
+}
+
+export function calcInternationalBranchBreakdown(
+  state: GameState,
+  branch: Parameters<typeof calcInternationalBranchBreakdownCore>[1]
+): InternationalBranchBreakdown {
+  return calcInternationalBranchBreakdownCore(state, branch, calcBusinessPerSecond);
+}
+
+export function calcCountryRankings(
+  state: GameState,
+  metric: GlobalRankingMetric
+): CountryRankingRow[] {
+  return calcCountryRankingsCore(state, metric, calcBusinessPerSecond);
+}
+
+export function calcWorkforceComparison(state: GameState): WorkforceComparisonRow[] {
+  return calcWorkforceComparisonCore(state, calcBusinessPerSecond);
+}
+
+export function calcCountryMarketShares(state: GameState, countryId: CountryId) {
+  return calcCountryMarketSharesCore(state, countryId, calcBusinessPerSecond);
+}
+
+export function openCountryBranch(
+  state: GameState,
+  countryId: CountryId,
+  preferredBusinessId?: BusinessId | null
+): GameState | null {
+  return openCountryBranchCore(state, countryId, calcBusinessPerSecond, preferredBusinessId);
+}
+
+export function upgradeCountryBranch(state: GameState, countryId: CountryId): GameState | null {
+  return upgradeCountryBranchCore(state, countryId);
+}
+
+export function assignBranchBusiness(
+  state: GameState,
+  countryId: CountryId,
+  businessId: BusinessId | null
+): GameState | null {
+  return assignBranchBusinessCore(state, countryId, businessId);
+}
+
 // Milestone 2: Valuation, Empire Level, and Market Rivals
 export function calcAssetValuation(state: GameState): number {
   let businessAssets = 0;
@@ -822,7 +1335,8 @@ export function calcAssetValuation(state: GameState): number {
       }
     }
   }
-  const total = businessAssets + (state.treasuryInvested ?? 0);
+  const total =
+    businessAssets + (state.treasuryInvested ?? 0) + calcPortfolioValuation(state);
   return Number.isFinite(total) ? total : MAX_SAFE_FINITE_MONEY;
 }
 
@@ -992,7 +1506,7 @@ export function acquireRival(state: GameState, rivalId: RivalId): GameState | nu
   const cost = getRivalBuyoutCost(rivalId);
   if (state.money < cost) return null;
 
-  return {
+  const updatedState: GameState = {
     ...state,
     money: state.money - cost,
     rivalsAcquired: {
@@ -1000,6 +1514,7 @@ export function acquireRival(state: GameState, rivalId: RivalId): GameState | nu
       [rivalId]: true,
     },
   };
+  return syncFullCompetitorAcquisition(updatedState, rivalId, cost);
 }
 
 export function calcEmpireLevel(state: GameState): EmpireLevelInfo {
@@ -1056,9 +1571,9 @@ export function tickGame(state: GameState, dtSeconds: number): GameState {
   const clampedDt = Math.min(dtSeconds, 60);
   const rawEarned = calcTotalPerSecond(state) * clampedDt;
   const grossEarned = Number.isFinite(rawEarned) && rawEarned > 0 ? rawEarned : 0;
-  const rawInterest = calcLoanInterestPerSecond(state) * clampedDt;
-  const interest = Number.isFinite(rawInterest) && rawInterest > 0 ? rawInterest : 0;
-  const netDelta = grossEarned - interest;
+  const rawExpenses = calcTotalExpensesPerSecond(state) * clampedDt;
+  const totalExpenses = Number.isFinite(rawExpenses) && rawExpenses > 0 ? rawExpenses : 0;
+  const netDelta = grossEarned - totalExpenses;
 
   const rawEarnedRP = calcResearchPerSecond(state) * clampedDt;
   const earnedRP = Number.isFinite(rawEarnedRP) && rawEarnedRP > 0 ? rawEarnedRP : 0;
@@ -1113,7 +1628,7 @@ export function tickGame(state: GameState, dtSeconds: number): GameState {
     }
   }
 
-  return {
+  const nextPlayerState: GameState = {
     ...state,
     money: nextMoney,
     loanPrincipal: nextLoanPrincipal,
@@ -1124,6 +1639,9 @@ export function tickGame(state: GameState, dtSeconds: number): GameState {
     activeEvent: nextActiveEvent,
     eventCooldownSeconds: nextCooldown,
   };
+
+  const withGlobalTick = tickGlobalExpansion(nextPlayerState, clampedDt, calcBusinessPerSecond);
+  return tickAICompetition(withGlobalTick, clampedDt);
 }
 
 export function previewPrestige(state: GameState): PrestigePreview {
@@ -1187,6 +1705,11 @@ export function performPrestige(
       rivalsAcquired: createEmptyRivals(),
       activeEvent: null,
       eventCooldownSeconds: MARKET_EVENT_COOLDOWN_SECONDS,
+      businessModernization: createEmptyModernization(),
+      assetPortfolio: createEmptyAssetPortfolio(),
+      settings: { ...state.settings },
+      aiCompetition: createInitialAICompetitionState(state.aiCompetition?.difficulty ?? 'normal'),
+      globalExpansion: createInitialGlobalExpansionState(),
     },
   };
 }

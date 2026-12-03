@@ -1,0 +1,71 @@
+# BUSINESS EMPIRE — MILESTONE 5
+## International Expansion & Global Operations
+
+### Objective
+Implement a complete international expansion system as an extension of the existing Business Empire game, not a rewrite.
+
+### Preservation and Git rules
+- Inspect the repository, architecture, save system, economy, AI competition, UI, and tests before editing.
+- Work only on `milestone-5-international-expansion`.
+- Never modify `main` directly or merge automatically.
+- Preserve all Milestones 1–4 features, saves, migrations, tests, and assets, especially `public/assets/aistudio/`.
+- Do not remove or weaken existing tests or functionality.
+
+Preserve business purchasing/upgrades, employees/managers, finance/treasury, research, regions/empire levels, achievements, loans, market events, AI competitors/acquisitions, market share/rankings, prestige, offline progression, and anti-duplication protections.
+
+### 1. Countries
+Implement 20 playable countries: United States, United Kingdom, Ghana, Canada, Germany, France, Japan, China, India, Australia, Brazil, South Africa, Nigeria, United Arab Emirates, Singapore, South Korea, Switzerland, Netherlands, Mexico, and Saudi Arabia.
+
+Each country needs an ID, name, flag, region, market size, demand, economic development, growth, volatility, competition intensity, tax rate, salary index, operating-cost multiplier, acquisition-cost multiplier, expansion difficulty, and opportunities. Use balanced game values, not claims of exact real-world statistics.
+
+### 2. Global map
+Create a premium interactive world map showing all 20 countries, owned countries, expansion opportunities, business locations, performance indicators, and competition. Selecting a country opens its details. Support mouse and touch, plus a searchable country list. Do not depend on an inaccessible external map service.
+
+### 3. Expansion
+Allow expansion into new countries with initial investment, entry requirements, minimum empire level, relevant research requirements, risk assessment, operating costs, revenue potential, and estimated payback period. Require confirmation before spending. Prevent duplicate purchases and invalid transactions.
+
+### 4. International branches
+Allow existing business types to operate internationally. Each branch needs country assignment, name, business type, operating level, employees, local revenue, expenses, net profit, upgrade level, market share, and status.
+
+Revenue must account for base income, local demand, country conditions, pricing, research, competition, and relevant events. Expenses must account for salaries, operating costs, taxes, maintenance, and applicable game expenses. Prevent double-counting in global totals.
+
+### 5. Local employees
+Allow recruitment by country, branch assignment, salary review, staffing upgrades, productivity tracking, and workforce-cost comparisons. Preserve existing employee and manager functionality.
+
+### 6. AI competition
+Integrate with the existing five AI competitors. They should expand internationally, establish branches, compete for market share, adjust prices, react to economic changes, and make financially responsible decisions using the same economy rules as the player. No hidden AI cash or income multipliers. Acquired rivals must not operate as independent competitors.
+
+### 7. Country events
+Add bounded, time-limited events such as economic boom, slowdown, tax changes, operating-cost increases, demand increases, industry growth, and regional disruption. Integrate with existing market events and ensure expired events do not affect offline progression.
+
+### 8. Global dashboard and rankings
+Display international revenue, expenses, net profit, countries entered, branches, country performance, best/worst-performing countries, market share, workforce, and expansion investment history. Add filters for country, business type, and performance. Rank countries by revenue, profit, market share, branch count, growth, and investment efficiency. Compare the player with AI competitors.
+
+### 9. International research
+Integrate without duplicating existing technologies. Potential research: Global Market Intelligence, International Logistics, Cross-Border Management, Global Brand Recognition, International Tax Optimization, and Advanced Market Analytics. Give each balanced costs, clear effects, and unlock requirements.
+
+### 10. UI and graphics
+Use a premium corporate interface: dark navy styling consistent with the existing game, gold and electric-blue accents, country cards, interactive map, clear charts, responsive layouts, lightweight animations, and accessible controls. Mobile must have touch-friendly selection, no horizontal overflow, readable information, and usable dashboards. Do not unnecessarily replace the existing design system.
+
+### 11. Saves and migrations
+Choose the next schema version only after inspecting the current implementation. Preserve backward compatibility with every existing save version. Validate country IDs, branch ownership, financial values, duplicate branches, and international data. Preserve backups and corruption recovery. Maintain offline progression and anti-duplication protections.
+
+### 12. Economy and anti-exploit
+Use shared reusable economy functions. Guard against negative costs, NaN/Infinity, duplicate purchases, repeated transactions, overflow, invalid multipliers, duplicate branch income, incorrect tax deductions, double-counted expenses, offline reward duplication, and AI financial exploits.
+
+### 13. Tests
+Add tests for country configuration, expansion costs/affordability/duplicates, branch creation/revenue/expenses/taxes/salaries, global aggregation/market share, AI expansion, events, research, save migration, corrupted-save recovery, offline progression, and all Milestones 1–4 regressions. Never weaken existing tests.
+
+### 14. Verification
+Inspect package.json and run the project's actual scripts, including `bun install --frozen-lockfile`, `bun run test`, `bun run lint`, and `bun run build` where defined. Verify desktop and mobile, country selection, expansion, branches, financial calculations, AI activity, save persistence, offline progression, and previous features. Check console errors, runtime exceptions, broken navigation, overflow, financial errors, and save corruption. Never claim a test passed unless it actually ran successfully.
+
+### 15. Git and final report
+Commit and push only the feature branch; create a pull request targeting main; do not merge automatically. Report implemented features, changed files, new modules/components, save schema changes, economy/AI changes, test results, desktop/mobile verification, and known limitations.
+
+### Visual reference requirements
+Use the attached `Milestone_5_Visual_Reference.png` as visual direction. Study it before implementation. It illustrates a dark navy premium interface with gold/electric-blue accents, global map, country details, financial dashboard, international branches, rankings, and research. Adapt the style to the existing architecture; do not copy it blindly. Do not reuse sample financial values in the image: all displayed values must come from actual game calculations. Prefer original local assets and avoid unnecessary external dependencies.
+
+### Acceptance criteria
+All 20 countries exist; international expansion and branches work; local employees function; country economies affect business performance; AI competitors participate fairly; global reporting is accurate; save migration and offline progression are safe; all earlier milestones remain functional; tests, lint, and build pass.
+
+Implement Milestone 5 completely. Do not start Milestone 6.

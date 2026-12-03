@@ -1,7 +1,9 @@
 import React from 'react';
-import { Crown, RotateCcw, Save, Settings, Volume2, VolumeX } from 'lucide-react';
+import { Cloud, CloudOff, Crown, Loader2, RotateCcw, Save, Settings, Volume2, VolumeX } from 'lucide-react';
 import { formatMoney, formatRate } from '../game/engine';
 import { EmpireCrownEmblem } from './Icons';
+
+export type CloudSyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
 
 interface TopHudProps {
   money: number;
@@ -14,9 +16,12 @@ interface TopHudProps {
   canPrestige: boolean;
   muted: boolean;
   savedNotice: boolean;
+  cloudUserEmail: string | null;
+  cloudSyncStatus: CloudSyncStatus;
   onToggleMute: () => void;
   onOpenPrestige: () => void;
   onSave: () => void;
+  onCloudAction: () => void;
   onOpenSettings: () => void;
   onOpenReset: () => void;
 }
@@ -32,9 +37,12 @@ export function TopHud({
   canPrestige,
   muted,
   savedNotice,
+  cloudUserEmail,
+  cloudSyncStatus,
   onToggleMute,
   onOpenPrestige,
   onSave,
+  onCloudAction,
   onOpenSettings,
   onOpenReset,
 }: TopHudProps) {
@@ -113,7 +121,7 @@ export function TopHud({
         </div>
 
         {/* Primary Controls */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 max-w-full">
           <button
             type="button"
             onClick={onOpenPrestige}
@@ -135,6 +143,46 @@ export function TopHud({
           >
             <Save className="w-3.5 h-3.5" aria-hidden="true" />
             <span>{savedNotice ? 'Saved' : 'Save'}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid={cloudUserEmail ? 'cloud-account-btn' : 'cloud-signin-btn'}
+            onClick={onCloudAction}
+            title={
+              cloudUserEmail
+                ? `Cloud synced (${cloudUserEmail}) — click to manage`
+                : 'Sign in with Google for automatic Cloud Saves'
+            }
+            aria-label={
+              cloudUserEmail
+                ? `Cloud sync status for ${cloudUserEmail}`
+                : 'Sign in with Google for Cloud Saves'
+            }
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+              cloudUserEmail
+                ? cloudSyncStatus === 'error'
+                  ? 'bg-rose-950/60 text-rose-200 border-rose-500/50 hover:border-rose-400'
+                  : 'bg-emerald-950/50 text-emerald-300 border-emerald-500/45 hover:border-emerald-400'
+                : 'bg-[#131E33] text-sky-300 border-sky-500/40 hover:bg-sky-500/15 hover:border-sky-400'
+            }`}
+          >
+            {cloudSyncStatus === 'syncing' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+            ) : cloudUserEmail && cloudSyncStatus === 'error' ? (
+              <CloudOff className="w-3.5 h-3.5" aria-hidden="true" />
+            ) : (
+              <Cloud className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
+            <span>
+              {!cloudUserEmail
+                ? 'Sign In'
+                : cloudSyncStatus === 'syncing'
+                ? 'Syncing'
+                : cloudSyncStatus === 'error'
+                ? 'Sync Issue'
+                : 'Cloud'}
+            </span>
           </button>
 
           <button

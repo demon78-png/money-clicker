@@ -534,3 +534,142 @@ test('Milestone 3: v4 round-trip persists loans, achievements, rival acquisition
   }
 });
 
+test('Milestone 4: migrates v4 save to latest version preserving modernization, assetPortfolio, and settings', () => {
+  const v4Raw = JSON.stringify({
+    saveVersion: 4,
+    money: 90000,
+    lifetimeEarned: 120000,
+    lastSave: 10000,
+    businesses: { lemonade: { owned: 10, level: 2 } },
+    loanPrincipal: 500,
+    totalLoansRepaid: 1,
+    achievements: { first_dollar: true },
+  });
+
+  const storage = createMemoryStorage({ [SAVE_STORAGE_KEY]: v4Raw });
+  const loaded = loadSaveFromStorage(storage, 10000);
+  assert.equal(loaded.status, 'migrated');
+  assert.equal(loaded.state.saveVersion, CURRENT_SAVE_VERSION);
+  assert.equal(loaded.state.businessModernization.lemonade, 0);
+  assert.equal(loaded.state.assetPortfolio.gov_index, 0);
+  assert.equal(loaded.state.settings.soundMuted, false);
+  assert.equal(loaded.state.settings.showParticles, true);
+  assert.equal(loaded.state.settings.confirmPrestige, true);
+  assert.equal(loaded.state.globalExpansion.countries.us.entered, false);
+  assert.equal(loaded.state.globalExpansion.branches.length, 0);
+  assert.equal(storage.getItem(SAVE_BACKUP_KEY), v4Raw);
+});
+
+test('Milestone 5: migrates v6 & v7 saves safely to v8 and persists countries, branches, local staff, events & intl research', () => {
+  // 1. Migrate v6 -> v8
+  const v6Raw = JSON.stringify({
+    saveVersion: 6,
+    money: 50000,
+    lifetimeEarned: 50000,
+    lastSave: 5000,
+    businesses: { lemonade: { owned: 5, level: 1 } },
+    businessModernization: { lemonade: 1 },
+    assetPortfolio: { gov_index: 1 },
+    settings: { soundMuted: true, showParticles: false, confirmPrestige: true },
+  });
+
+  const storage = createMemoryStorage({ [SAVE_STORAGE_KEY]: v6Raw });
+  const migratedV6 = loadSaveFromStorage(storage, 5000);
+  assert.equal(migratedV6.status, 'migrated');
+  assert.equal(migratedV6.state.saveVersion, CURRENT_SAVE_VERSION);
+  assert.equal(migratedV6.state.settings.soundMuted, true);
+  assert.equal(Object.keys(migratedV6.state.globalExpansion.countries).length, 20);
+  assert.equal(migratedV6.state.globalExpansion.branches.length, 0);
+  assert.equal(storage.getItem(SAVE_BACKUP_KEY), v6Raw);
+
+  // 2. Migrate legacy v7 object-keyed branches -> v8 array branches + entered country
+  const v7Raw = JSON.stringify({
+    saveVersion: 7,
+    money: 80000,
+    lifetimeEarned: 90000,
+    lastSave: 5000,
+    businesses: { lemonade: { owned: 5, level: 1 } },
+    globalExpansion: {
+      branches: {
+        us: { opened: true, level: 3, assignedBusinessId: 'lemonade' },
+      },
+    },
+  });
+  const storageV7 = createMemoryStorage({ [SAVE_STORAGE_KEY]: v7Raw });
+  const migratedV7 = loadSaveFromStorage(storageV7, 5000);
+  assert.equal(migratedV7.status, 'migrated');
+  assert.equal(migratedV7.state.saveVersion, CURRENT_SAVE_VERSION);
+  assert.equal(migratedV7.state.globalExpansion.countries.us.entered, true);
+  assert.equal(migratedV7.state.globalExpansion.branches.length, 1);
+  assert.equal(migratedV7.state.globalExpansion.branches[0].upgradeLevel, 3);
+  assert.equal(migratedV7.state.globalExpansion.branches[0].businessId, 'lemonade');
+
+  // 3. Round-trip v8 with entered country, branch, local staff, and intl research
+  const withV8 = {
+    ...migratedV7.state,
+    globalExpansion: {
+      ...migratedV7.state.globalExpansion,
+      countries: {
+        ...migratedV7.state.globalExpansion.countries,
+        us: {
+          entered: true,
+          enteredAt: 100,
+          investedCash: 1200,
+          investedRP: 0,
+          localStaff: {
+            workers: 3,
+            specialists: 1,
+            managers: 1,
+            salaryMultiplier: 1.15,
+            trainingLevel: 2,
+          },
+        },
+      },
+      branches: [
+        {
+          id: 'us:lemonade',
+          countryId: 'us' as const,
+          businessId: 'lemonade' as const,
+          name: 'United States Lemonade',
+          operatingLevel: 2,
+          upgradeLevel: 3,
+          priceMultiplier: 1.1,
+          assignedWorkers: 2,
+          status: 'active' as const,
+          createdAt: 100,
+        },
+      ],
+      research: {
+        ...migratedV7.state.globalExpansion.research,
+        global_market_intel: true,
+      },
+    },
+  };
+  saveGameToStorage(storageV7, withV8, 5000);
+  const reloaded = loadSaveFromStorage(storageV7, 5000);
+  assert.equal(reloaded.status, 'loaded');
+  assert.equal(reloaded.state.globalExpansion.countries.us.localStaff.workers, 3);
+  assert.equal(reloaded.state.globalExpansion.countries.us.localStaff.salaryMultiplier, 1.15);
+  assert.equal(reloaded.state.globalExpansion.branches[0].operatingLevel, 2);
+  assert.equal(reloaded.state.globalExpansion.branches[0].assignedWorkers, 2);
+  assert.equal(reloaded.state.globalExpansion.research.global_market_intel, true);
+
+  // 4. Reject corrupted Milestone 5 globalExpansion fields without overwriting primary save
+  const badVariants = [
+    { ...withV8, globalExpansion: { branches: [{ countryId: 'atlantis', businessId: 'lemonade' }] } },
+    { ...withV8, globalExpansion: { branches: [{ countryId: 'us', businessId: 'invalid_biz' }] } },
+    { ...withV8, globalExpansion: { branches: [{ countryId: 'us', businessId: 'lemonade', upgradeLevel: 99 }] } },
+    { ...withV8, globalExpansion: { countries: { atlantis: { entered: true } } } },
+    { ...withV8, globalExpansion: { activeCountryEvents: [{ id: 'fake_event', countryId: 'us', remainingSeconds: 30 }] } },
+  ];
+  for (const variant of badVariants) {
+    const rawBad = JSON.stringify(variant);
+    const badStorage = createMemoryStorage({ [SAVE_STORAGE_KEY]: rawBad });
+    const res = loadSaveFromStorage(badStorage, 10000);
+    assert.equal(res.status, 'corrupted');
+    assert.equal(res.allowAutoPersist, false);
+    assert.equal(badStorage.getItem(SAVE_STORAGE_KEY), rawBad);
+  }
+});
+
+
